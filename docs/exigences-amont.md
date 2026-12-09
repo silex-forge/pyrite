@@ -1,0 +1,51 @@
+# Exigences amont : ce que Basalte et les étapes 2 et 3 de Silex doivent fournir à Pyrite
+
+Date : 2026-12-09 · Sources : [`etude/faisabilite.md`](etude/faisabilite.md),
+code du dépôt Silex au commit `8e32fba` (Silex 0.5.4, branche `jalon-1.6`).
+Les chemins `lib/…`, `user/…` désignent ce dépôt ; « É3 », « É4 », « É5 »
+les conceptions des étapes 3 (dépôt Silex), 4 et 5
+([`design/`](design/)) ; les numéros de jalons 1.x à 3.x sont ceux de
+Silex et de Basalte, son noyau.
+
+Ce que Basalte (le noyau) et les étapes 2 et 3 de Silex doivent fournir à
+Pyrite, chaque exigence avec le jalon où l'ajouter.
+
+Classement : **bloquant** (le jalon aval ne peut pas être prouvé sans),
+**coûteux** (contournable, au prix de performance ou de légèreté),
+**à préciser** (une phrase de conception suffit). Le « jalon où
+l'ajouter » est le plus tôt possible sans défaire un jalon livré.
+
+## Les cinq plus importantes
+
+| N° | Exigence | Constat | Jalon où l'ajouter | Aval | Gravité |
+|---|---|---|---|---|---|
+| **A2** | **Espace d'adressage de plusieurs Gio sans épuiser la table des projections** : une projection de N × 2 Mio contiguë dans une même `Memory` = **un seul** enregistrement (fusion à l'insertion), ou table plus grande ; preuve : un processus projette 7 Gio par tranches de 2 Mio + 10⁵ petites croissances de tas, puis meurt, sous `-smp 8` | `MAX_MAPPINGS = 4096` (`lib/uspace/src/lib.rs`) ; `MAX_MAP_PAGES = 512` et « un enregistrement de projection par tranche de 2 Mio » (conception d'ensemble, 6.3, *Travail non borné sous le verrou*) → plafond 8 Gio, atteint bien avant par fragmentation ; la conception d'ensemble (6.2) laisse « à vérifier au jalon 1.5 : des espaces d'adressage de plusieurs Gio » | **1.8** (qui doit déjà borner la mort d'un processus « qui parcourt tout son espace sous le verrou ») | 4.1 (tas de 64 Gio réservés), 5.2+ (`rustc` à plusieurs centaines de Mio, `wild`) | bloquant |
+| **A1** | **Images partagées en lecture seule** : `fs` rend, pour un fichier d'un domaine en lecture seule (`/system`), une `Memory` scellée en lecture seule partagée entre lecteurs ; `silex-spawn` projette le texte et les données constantes d'une image depuis cette `Memory` (un exemplaire par machine) et ne copie que les segments inscriptibles | `silex-spawn` crée « une `Memory` par segment (copie, droits W^X) » (É3, 5) et « lit l'image par le service de fichiers dans une `Memory` à lui » ; `rustc` statique ≈ 100 Mio (non sourcé, mesuré en 5.1), lancé une fois par crate (des centaines par construction) | **3.3** (`fs` : méthode `map_readonly`) et **3.1** (`silex-spawn` : cache d'images par identité de fichier) | 5.2 (cible < 1 s), 5.4, 5.5 ; aussi lecture des `.rlib` | coûteux (bloquant pour les cibles de temps) |
+| **A4** | **Règle d'héritage de l'espace de noms par un enfant**, écrite dans le format du bloc de démarrage : drapeau « héritable » posé par le lanceur ; s'il est posé, un enfant lancé par `Command` reçoit par défaut tout l'espace de noms du parent (jamais plus) ; sinon, rien hors les entrées et sorties | É4 (4) : par défaut « `/config`, `/cache`, `/data` du parent et rien d'autre » ; É5 (3) : « `cargo` … lance (silex-spawn, mêmes préfixes) » ; un `rustc` non modifié lance `wild` sans `CommandExt::namespace` → `wild` ne voit pas `/target` (voir [`questions-ouvertes.md`](design/questions-ouvertes.md), Q4) | **3.1** (format du bloc de démarrage, versionné) ; shell `run --ns … --inherit` en **3.6** | 4.4, 5.2 | bloquant |
+| **A3** | **`PT_TLS` accepté** par le chargeur d'exécutables indépendants de la position (taille, alignement, `.tdata`/`.tbss`) et **`PT_GNU_EH_FRAME` noté** dans le bloc de démarrage | `lib/elf/src/pie/mod.rs` : « ni `PT_TLS`, ni `PT_INTERP` » et `PT_TLS => return Err(ElfError::ThreadLocal)` | **3.1** (`silex-spawn` ; le chargement d'`init` par le noyau peut continuer de refuser `PT_TLS`) | 4.1 (`std-tls`), 4.3 (déroulement) | bloquant |
+| **A5** | **silexfs : `rename` qui remplace atomiquement une cible existante**, création exclusive (`create_new`) atomique, dates de modification en ns strictement croissantes à chaque écriture validée | É3 (9.2) : `rename(nom, dossier_cible, nouveau_nom)` sans mot sur une cible existante ; `sbuild` et `rustc` écrivent dans un fichier temporaire puis renomment (non sourcé pour `rustc` : à vérifier) ; le verrou « une construction par `/target` » d'É5 (4) demande une création exclusive | **3.4** (écriture, lots) | 4.2, 5.4 | bloquant (5.4) |
+
+## Les autres
+
+| N° | Exigence | Constat | Jalon | Aval | Gravité |
+|---|---|---|---|---|---|
+| A6 | Disque de données ≥ 32 Gio (sources, `/system/toolchain`, `/target` de tout l'espace de travail) ; `xtask disk build --size` ; débit de `virtio-blk` et du cache de `fs` mesuré sur 10⁵ petits fichiers | construire `rustc` : « 30GB+ of free disk space » (guide `rustc`) ; ici seulement l'espace de travail Silex, mais `target/` de *debug* + *release* de tout le dépôt (à mesurer sur l'hôte dès maintenant : `du -sh target`) | 3.2 (`xtask disk`), étape 2 (débit de `virtio-blk`) | 5.4–5.7 | coûteux |
+| A7 | Piles : `rt` alloue 8 Mio pour le fil principal, 2 Mio par fil (É4, 7) ; **aucune réservation de 256 Mio** (port de `stacker` par allocation, [`faisabilite.md`](etude/faisabilite.md) 3.1 ; Q5) | décision 12 de la conception d'ensemble : « une réservation de 256 Mio coûte 256 Mio de quota même inutilisée (cargo -j 8 : 2 Gio de piles) » | conception d'É5 (4) à corriger ; rien au noyau | 5.1 | à préciser |
+| A8 | Crates de `rt` utilisables comme dépendances de `std` : `no_std`, **sans dépendance tierce**, fonction `rustc-dep-of-std` (`rustc-std-workspace-core`), aucun `#[global_allocator]` ni `#[panic_handler]` dans les crates partagées (seulement dans `silex-rt` pour les programmes `no_std`) | précédent `moto-rt` dans `library/std/Cargo.toml` @1.96.0 | **3.1** : `xtask check` construit les crates de `rt` en mode `rustc-dep-of-std` | 4.1 | bloquant (évitable si fait tôt) |
+| A9 | Adresse de la faute et `rip` rendus au parent par `process_status` (cause `FAULT`), pour que le shell affiche « dépassement de pile » quand l'adresse tombe dans une page de garde | sans signaux, l'enfant ne peut pas écrire `has overflowed its stack` lui-même ; É4 (4, fils) : « à vérifier » | **1.7** (mort d'un processus et relance) | 4.3 (`std-stack`) | à préciser |
+| A10 | Machine de test : `-cpu` qui expose `RDRAND` (et une variante sans, pour le repli) ; 8 Gio, 8 vCPU | É4 (14) : « Disponibilité de `RDRAND` sous QEMU TCG » | maintenant (`xtask`) | 4.3 | à préciser |
+| A11 | Cadre de lancement de binaires construits dans `/target` (`run --dev`) **et** par un outil (un `rustc` lance `wild`, un `sbuild` lance un `build.rs` fraîchement construit) sans invite à chaque lancement | É5 (9) : « Les binaires construits sur Silex ne sont pas exécutés sans autorisation de plus » ; `build.rs` et macros sont lancés des centaines de fois | **3.6–3.7** (shell, `permd`) : une autorisation « outil de construction » qui couvre ses descendants, dans ses quotas | 5.2–5.5 | bloquant (5.4) |
+| A12 | Nombre de processus et de fils simultanés d'une construction : `-j 8` → 8 `rustc` + leurs macros + `wild` (fils `rayon`) ; quotas d'objets du noyau (slab par compte) dimensionnés pour ≈ 200 fils et ≈ 50 processus sous une session | aucune borne écrite dans la conception pour les fils par processus (non trouvée) | **1.8** (mesure), **3.7** (quotas) | 5.4 | à préciser |
+| A13 | Latence de lancement d'un processus < 5 ms (É4, 10) mesurée dès 3.1 avec une image de 50 Mio | dépend d'A1 | 3.1 | 4.4, 5.x | coûteux |
+| A14 | Horloge : rien de plus (battement de 10 ms accepté) ; dates de fichiers en ns depuis `clock_now(Utc)` | É4 (6) ; silexfs (É3, 8.3) | — | — | — |
+| A15 | Pas de `fork`/`exec`, pas de `mmap` de fichiers inscriptibles, pas de grandes pages pour l'utilisateur, pas de générateur d'aléa dans le noyau : **non nécessaires** (repli `Vec` de `rustc`, `spawn`, `RDRAND`) | [`faisabilite.md`](etude/faisabilite.md) 3.1, 1.4 | — | — | — |
+
+## Calendrier résumé
+
+- **Jalon 1.7** : A9.
+- **Jalon 1.8** : A2 (fusion des projections, mort bornée), A12 (mesure).
+- **Étape 2** : débit `virtio-blk` (A6).
+- **Jalon 3.1** : A3, A4 (format du bloc de démarrage), A8, A13, cache
+  d'images (A1, côté `silex-spawn`).
+- **Jalon 3.3–3.4** : A1 (côté `fs`), A5, A6.
+- **Jalons 3.6–3.7** : A4 (shell), A11, A12 (quotas).

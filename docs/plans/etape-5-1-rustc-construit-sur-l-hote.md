@@ -1,0 +1,41 @@
+# Jalon 5.1 — `rustc` pour Silex construit sur l'hôte ; décisions (0.7.0)
+
+Plan du jalon 5.1 · Règles communes : [etape-5-0-regles-communes.md](etape-5-0-regles-communes.md)
+
+**Prouve** : la chaîne S1 se construit ; `rustc` tourne sur Silex ;
+chaque « à vérifier » d'É5 (14) est tranché par une mesure ; le point de
+décision de [`faisabilite.md`](../etude/faisabilite.md) (4.3, 4) est franchi ou déclenché.
+
+**Preuves**
+
+| Scénario / test | Ce qu'il prouve |
+|---|---|
+| `rustc-version` | `rustc -vV` sur Silex : `host: x86_64-unknown-silex`, `LLVM version` **absent** |
+| hôte `no-llvm` | aucun symbole `LLVM*` ni `llvm::` dans le binaire `rustc` pour Silex ; taille consignée |
+| hôte `clif-kernel` | le noyau et le chargeur actuels construits **sur l'hôte** par cg_clif + `wild` démarrent (`boot` vert) **et** passent `check-codegen` |
+| hôte `wild-linux` | `wild` (version compatible 1.96) lie `rustc` pour Linux, l'espace utilisateur Silex et le noyau ; binaires comparés à LLD section par section |
+| rapport `docs/etude/etude-5.1.md` | inventaire chiffré des correctifs (lignes, fichiers, par composant) ; mémoire et temps mesurés |
+
+**Tâches**
+
+1. ∥ `bootstrap.toml` de la chaîne : hôte `x86_64-unknown-silex`,
+   `codegen-backends = ["cranelift"]` pour cette cible ; vérifier que
+   LLVM n'est pas construit pour elle (sinon correctif de `bootstrap`).
+   (0.6.1)
+2. ∥ `rustc` statique : `rustc_driver` en `rlib` pour Silex (correctif de
+   `crate-type`), `rustc-main` lié statiquement ; `memmap` → `Vec`
+   (`cfg(target_os = "silex")`) ; `stacker` (repli par allocation, comme
+   Motor) ; `jobserver` (variante générique vérifiée). Test hôte :
+   construction ; test Silex : `rustc-version`. (0.6.2)
+3. ∥ `clif-kernel` sur l'hôte : construire noyau et chargeur avec cg_clif
+   (chaîne de l'hôte), `check-codegen` ; si SSE : correctif de cg_clif
+   (fonctions de la cible respectées) **ou** remontée au propriétaire
+   (S3). (0.6.3)
+4. ∥ `wild` : choix de la version, script `linker.ld` du noyau, `/DISCARD/`,
+   `PHDRS FLAGS`, `--orphan-handling` (ou contrôle équivalent par
+   `xtask` : sections orphelines listées depuis l'ELF produit). (0.6.4)
+5. ∥ `silex-pe` (ELF → PE32+) sur l'hôte, utilisé par la construction
+   ordinaire ; comparaison avec la sortie actuelle de `rust-lld` en mode
+   PE (démarrage OVMF identique). (0.6.5)
+6. Rapport d'étude ; décisions ; mise à jour d'É5. (0.6.6)
+7. Version 0.7.0.

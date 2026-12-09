@@ -1,0 +1,14 @@
+# Artefacts de construction (à venir)
+/target/
+/build/
+
+# Éditeurs et système
+*.swp
+*~
+.DS_Store
+.idea/
+.vscode/
+
+# Fichiers locaux
+.env
+*.local

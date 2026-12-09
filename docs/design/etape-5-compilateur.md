@@ -1,0 +1,357 @@
+# Pyrite — étape 5 de Silex : le compilateur Rust sur Silex (architecture)
+
+Date : 2026-12-07 · Statut : approuvé le 2026-12-08 ; **mis à jour le
+2026-12-09** (décisions de stratégie, ci-dessous) · Conception d'ensemble,
+index et décisions transversales : dépôt Silex,
+`docs/design/2026-12-07-silex-os-design.md` et `docs/design/README.md` ·
+S'appuie sur : conception de l'étape 3 (dépôt Silex,
+`docs/design/2026-12-07-silex-etape-3-fichiers-terminal.md`) et
+[`etape-4-bibliotheque-standard.md`](etape-4-bibliotheque-standard.md) ·
+Suite : étape 6, le bureau (dépôt Silex) · Étude :
+[`../etude/faisabilite.md`](../etude/faisabilite.md) · Plans :
+[`../plans/etape-5-0-regles-communes.md`](../plans/etape-5-0-regles-communes.md)
+· Questions ouvertes : [`questions-ouvertes.md`](questions-ouvertes.md)
+
+**Décisions du 2026-12-09** (étude de faisabilité, 4.3) : `rustc`
+construit sur l'hôte pour la cible Silex, **lié statiquement**, avec
+**Cranelift** pour seul générateur de code (ni LLVM ni C++ sur Silex) ;
+éditeur de liens **`wild`** ; **assembleur maison** `silex-as` ; macros
+procédurales chacune dans un **processus séparé sans aucune capacité** ;
+**outil de construction maison** `sbuild` plutôt que `cargo`. La voie
+« LLVM natif » est écartée (8). Coût accepté : code produit sur Silex
+moins optimisé, `panic = unwind` expérimental pour ce que Cranelift
+compile, et un contrôle par désassemblage que le noyau ne touche aucun
+registre XMM (7.4). Questions tranchées par ces décisions : Q3, Q7, Q8,
+Q9, Q15, Q16 (voir [`questions-ouvertes.md`](questions-ouvertes.md)).
+
+Pyrite est le projet de la chaîne de compilation de Silex ; il porte
+aussi la bibliothèque standard (étape 4). Silex est le système, Basalte
+son noyau, Jaspe sa boîte à outils graphique.
+
+Seconde moitié de l'ancienne étape 6 (« autonomie »). Ordre décidé par le
+propriétaire : 1 (noyau), 2 (pilotes), 3 (fichiers et terminal),
+4 (bibliothèque standard), **5 (compilateur)**, 6 (bureau), 7 (réseau). Priorités du propriétaire pour toute décision,
+dans l'ordre : **sécurité, performance, légèreté, qualité, stabilité,
+beauté** ; quand deux s'opposent, la première l'emporte et la décision le
+dit. Un détail non vérifié est marqué « à vérifier ».
+
+## 1. Intention
+
+Que Silex se construise lui-même. À la fin de l'étape, on édite un
+fichier dans le terminal texte de Silex, on le compile avec `rustc` qui
+tourne sur Silex, on l'exécute ; puis **Silex construit Silex** : le
+noyau, le chargeur et tout l'espace utilisateur, construits sur Silex,
+démarrent. C'est la définition du **système minimal viable** (README de
+Silex) : image de preuve (Cranelift) identique au bit près à celle
+construite sur l'hôte ; image livrée (LLVM) construite sur l'hôte (7.3,
+7.4).
+Le bureau (étape 6) se développe ensuite sur Silex même.
+
+## 2. Objectifs, non-objectifs, anti-objectifs
+
+### Objectifs
+
+- `rustc` hébergé sur Silex, avec le moteur de génération de code
+  **Cranelift** (`rustc_codegen_cranelift`) pour seul générateur de code ;
+  `rustc` lié statiquement ; éditeur de liens en Rust **`wild`** (MIT OR
+  Apache-2.0, vérifié dans son `Cargo.toml`) ; assembleur maison
+  **`silex-as`** ; macros procédurales, chacune dans un processus sans
+  capacité.
+- **`sbuild`**, outil de construction maison, compatible
+  `Cargo.toml`/`Cargo.lock`, hors ligne, sur des sources vendues.
+- Les outils de la boucle d'édition : éditeur de texte `edit` dans le
+  terminal, `xtask` sur Silex.
+- Entrée et sortie des sources par le disque de données.
+- **Silex construit Silex**, prouvé par démarrage ; preuve de
+  reproductibilité entre l'hôte et Silex.
+
+### Non-objectifs
+
+- Construire `rustc` lui-même sur Silex (il reste construit sur l'hôte,
+  étape 4, route B).
+- LLVM sur Silex (C++ : il faudrait une chaîne C++ et une `libc`). La
+  voie « LLVM natif » (celle de Motor OS : LLVM, une `libc`, `libc++`
+  natifs) a fait ses preuves ailleurs mais est **écartée, et n'est pas un
+  repli** : elle importe une `libc` (non-objectif de l'étape 4 :
+  « `libc` : aucune ») et plusieurs millions de lignes de C++.
+- `cargo` sur Silex : il dépend sans option de `curl`, `libgit2` et `gix`
+  (étude, 3.5) ; `sbuild` le remplace.
+- Chargement dynamique de bibliothèques (ni `rt::dl`, ni `libloading`).
+- Réseau, registre de crates, `git` (pas de réseau avant l'étape 7).
+- Débogueur.
+
+### Anti-objectifs
+
+- Une couche POSIX générale pour faire tourner la chaîne d'outils.
+- Une chaîne d'outils qui reçoit plus que son projet : `rustc` et `sbuild`
+  ne voient que `/src` (le projet), `/toolchain` (en lecture seule),
+  `/target` et `/cache`.
+
+## 3. Architecture
+
+```
+  terminal texte (étape 3) ── shell ── run sbuild build  (quota : mémoire, cœurs, part)
+                                        │ espace de noms : /src (rw), /toolchain (ro),
+                                        │                  /target (rw), /cache (rw)
+                               ┌────────▼────────┐
+                               │     sbuild      │── lance (silex-spawn, espace de noms
+                               └──┬───────┬──────┘   héritable, Q4)
+                                  │       │ scripts de construction (build.rs)
+                         ┌────────▼──┐ ┌──▼─────────┐
+                         │   rustc   │ │   rustc    │ … (jusqu'à N tâches, 8)
+                         │ Cranelift │ │ Cranelift  │
+                         │ (statique)│ │            │
+                         └──┬─────┬──┘ └────────────┘
+                   lance    │     │ lance, pont proc_macro par tuyaux
+                 ┌──────────▼┐  ┌─▼──────────────────┐
+                 │   wild    │  │ macro procédurale  │ exécutable statique,
+                 └─────┬─────┘  │ (un processus)     │ aucune capacité
+                       │        └────────────────────┘
+                       └── écrit /target/…/binaire (ELF)
+  hôte (machine arrêtée) : xtask disk put/get ⇄ disque de données silexfs
+```
+
+## 4. Ce que la chaîne d'outils demande au-delà de l'étape 4
+
+| Besoin | Réponse | État |
+|---|---|---|
+| Mémoire | `rustc` sur une crate moyenne : des centaines de Mio, jusqu'à quelques Gio pour les plus grosses (à mesurer) ; machine de développement QEMU à **8 Gio** et 8 processeurs ; quota de `sbuild` et de ses enfants : 6 Gio, pris sur le quota de la session du terminal | 8 Gio physiques vérifiés (Silex 0.2.13) |
+| Pile | `rustc` grandit sa pile par la crate `stacker` (`psm`) ; `psm` a son assembleur x86-64 pour tout OS non Windows et `stacker` un repli par allocation (étude, 3.1) ; recommandation : port de `stacker`, pile du fil principal de 8 Mio + page de garde, **aucune** réservation de 256 Mio | ouvert : Q5 |
+| `rustc` lié dynamiquement à `librustc_driver` | **décision : `rustc` construit statiquement pour Silex** (un seul binaire, `rustc_driver` en `rlib` par correctif de `crate-type` ; précédent : Motor OS) ; pas de repli par chargeur dynamique | décidé |
+| Macros procédurales | **décision : chaque macro est un exécutable statique lancé dans un processus séparé sans aucune capacité** ; `rustc` lui passe les messages du pont `proc_macro` par deux tuyaux (précédent : Motor OS / Lorry). Aucun chargeur dynamique (`rt::dl` et le correctif de `libloading` sont abandonnés) ; une panique de la macro (compilée par Cranelift, donc en `panic=abort`) tue son processus, pas `rustc` | décidé ; protocole exact au jalon 5.3 |
+| Fichiers projetés en mémoire (`memmap2` pour les métadonnées des crates) | correctif : lecture dans un tampon sur Silex | à vérifier dans `rustc_metadata` |
+| Serveur de tâches (*jobserver*) entre `sbuild` et `rustc` | **décision : pas de serveur de tâches partagé** ; `sbuild -j N` borne les processus, chaque `rustc` garde le front-end à un fil (réglage par défaut de la stable, aucune option `-Z` : règle « stable seulement » amendée, étape 4, 9) et reçoit `-C codegen-units` selon N ; la crate `jobserver` compile déjà sa variante générique (`wasm.rs`) pour tout OS ni Unix ni Windows : aucun correctif si elle suffit | décidé ; correctif de `jobserver` ouvert : Q12 |
+| Verrous de fichiers | `File::lock` rend `Unsupported` (étape 4) ; `sbuild` n'en dépend pas : **une seule construction à la fois par `/target`**, par création exclusive d'un fichier de verrou (exigence amont A5) et refus du shell | décidé |
+| Outil de construction | **décision : `sbuild`**, pilote de construction maison qui lit `Cargo.toml` et `Cargo.lock` (espaces de travail, dépendances par chemin et vendues, fonctionnalités, profils, `build.rs`, `--target`) et lance `rustc` comme `cargo` le ferait. `cargo` n'est pas porté : il dépend sans option de `curl`, `libgit2` et `gix`, et Motor OS, qui a pourtant porté LLVM et une `libc`, ne l'a pas porté non plus. Raccourci du jalon 5.4 : plan de construction résolu par `cargo metadata` sur l'hôte | décidé |
+| Assembleur en ligne (`asm!`, `global_asm!`) du noyau et du chargeur | Cranelift confie le texte assembleur à un assembleur externe ; **décision : `silex-as`**, assembleur maison, réduit au sous-ensemble x86-64 que le projet écrit (refus explicite du reste), sur l'encodeur de la crate `iced-x86` (licence à vérifier avant 5.1) | décidé ; sous-ensemble au jalon 5.3 |
+| Script d'édition de liens du noyau (`linker.ld`, `--orphan-handling=error`) | `wild` : prise en charge des scripts à vérifier ; repli : `xtask` place les sections du noyau par une description en Rust et `wild` reçoit des options simples | à vérifier |
+| Chargeur UEFI (PE/COFF) | `wild` produit de l'ELF ; **décision : `silex-pe`**, conversion ELF → PE32+ par `xtask` (sans dépendance), utilisée **aussi sur l'hôte** pour que les deux chemins soient identiques ; la cible du chargeur (`x86_64-unknown-uefi` produit du COFF que `wild` ne lit pas) reste à choisir | ouvert : Q6 |
+| Horodatages des fichiers (`sbuild` reconstruit selon les dates) | silexfs garde création et modification en ns (étape 3, 8.3) | — |
+| Environnement, dossier courant, processus, tuyaux | étape 4 | — |
+
+## 5. Les outils de la boucle sur Silex
+
+- **`edit`** : éditeur de texte du terminal (`std` + `silex-term`),
+  sans mode : ouvrir, enregistrer, chercher, aller à la ligne, annuler,
+  sélection au clavier, coloration minimale du Rust (mots-clés, chaînes,
+  commentaires) ; UTF-8 ; localisé (étape 3, 14). Fichiers jusqu'à
+  16 Mio.
+- **`sbuild`**, **`rustc`**, **`wild`**, **`silex-as`** :
+  livrés dans `/system/toolchain`, donnés en lecture seule.
+- **`xtask` sur Silex** : il lance `sbuild` par `std::process::Command`
+  (variable `CARGO`) ; ses étapes en Rust pur tournent sur Silex :
+  construction, rastérisation des icônes, compilation des catalogues et
+  du CLDR, jetons du thème, conversion `silex-pe`, assemblage de
+  l'**arborescence de démarrage** (fichiers du chargeur, du noyau, de
+  l'image initiale) et de l'image du disque de données.
+  **Restent sur l'hôte** : QEMU (lancement, scénarios, captures,
+  injection), OVMF, le dossier vvfat de la partition de démarrage, la
+  vérification complète (`cargo xtask check`, et l'intégration continue
+  une fois le dépôt publié, après l'étape 6), les versions livrées (7.4).
+- **Échange avec l'hôte** : le disque de données `virtio-blk` que l'hôte
+  lit et écrit **machine arrêtée** par `xtask disk put/get` (étape 3,
+  8.1) ; un dossier `/exchange` dans l'arbre de l'utilisateur est la
+  convention. Pas d'autre canal avant l'étape 7.
+- Shell : `run --ns /src=user/projets/silex --ns /target=… sbuild build`
+  (option `--ns` du shell, nouvelle à cette étape) ; un manifeste
+  d'outil (`org.silex.toolchain`) déclare les quotas par défaut.
+
+## 6. Modèle d'exécution
+
+| Composant | Fils | État partagé et protection | Volontairement séquentiel | Mise à l'échelle ; sur un cœur | Tests de concurrence |
+|---|---|---|---|---|---|
+| `sbuild` | 1 fil d'ordonnancement + processus `rustc` en parallèle | graphe des unités, tenu par le seul fil d'ordonnancement | décision de ce qui est à reconstruire (empreintes, dates) : ordre déterministe | **`-j N` avec `N` = taille de réserve de `rt` (étape 3, 4.6) calculée sur le masque d'affinité et la part de processeur du quota**, jamais le nombre de cœurs de la machine ; mémoire : `sbuild` réduit `N` pour que `N × mémoire estimée d'un rustc` tienne dans son quota (estimation = maximum observé dans `/target`, 1 Gio au départ) ; un cœur : `N = 1` | construction du projet entier sous `-smp 1` et `-smp 8`, résultats identiques |
+| `rustc` | front-end à un fil (le front parallèle de `rustc` reste désactivé : instable, à revoir par mesure) ; génération de code Cranelift en parallèle par unité de code, `codegen-units` = part du `N` de `sbuild` | celui de `rustc` (ses propres verrous, sur N18) | front-end | parallèle par unités de code ; un cœur : correct | tests de `rustc` (`ui`, une sélection) sous `-smp 4` |
+| `wild` | parallèle par sa conception (à vérifier) ; borné par la même réserve | celui de `wild` | — | — | binaires comparés à ceux de l'hôte (7.3) |
+| `edit` | 1 | aucun | tout | — | — |
+| macro procédurale | 1 processus par macro, sans capacité, entrées et sorties par deux tuyaux | aucun (messages du pont `proc_macro`) | une requête à la fois | autant de processus que de `rustc` qui en demandent, dans le quota de la construction | protocole testé sur l'hôte et sous Miri ; panique d'une macro → erreur de compilation, `rustc` survit |
+
+Les quotas sont la seule borne : une construction ne peut pas affamer le
+reste du système (part de processeur, N13 ; mémoire, quota de pages ;
+priorité « applications », N16) ; le terminal reste réactif pendant une
+construction (preuve 5.4).
+
+## 7. Silex construit Silex
+
+### 7.1 Ce qui est construit
+
+Sur Silex, par `xtask build --target-all`, depuis les sources copiées sur
+le disque de données : le noyau (`x86_64-unknown-none`), le chargeur
+(par `silex-pe` ; cible : Q6), tout l'espace utilisateur
+(`x86_64-unknown-silex`), avec `rustc` + Cranelift + `wild` + `silex-as`
+hébergés sur Silex. L'arborescence de démarrage produite est écrite dans
+`/exchange/boot`.
+
+### 7.2 La preuve par démarrage
+
+La machine est arrêtée ; l'hôte extrait `/exchange/boot` (`xtask disk
+get`), en fait le dossier vvfat d'une nouvelle machine QEMU et y joue le
+scénario de fin de l'étape 3 (`stage3`) et ceux de l'étape 4. QEMU ne
+tourne pas dans Silex : cette étape-là reste sur l'hôte.
+
+### 7.3 Ce que cela prouve, ce que cela ne prouve pas
+
+- **Prouve** : Silex contient tout ce qu'il faut pour se reproduire
+  (autonomie) ; c'est aussi un test de charge très fort du noyau, de
+  `fs`, des processus, des fils, de la mémoire et de `std`.
+- **Ne prouve pas** que les binaires sont « plus justes » : un même
+  compilateur à la même version, avec le même moteur, produit le même
+  genre de binaire où qu'il tourne. **Recompiler sur Silex n'est pas
+  nécessaire à la correction** ; c'est la preuve d'autonomie. Cela ne
+  prouve rien non plus contre un compilateur piégé (« trusting trust ») :
+  la chaîne vient de l'hôte.
+- **Reproductibilité** : les mêmes sources, construites par la même
+  version de `rustc` avec **Cranelift** et `wild`, avec les mêmes options
+  (`--remap-path-prefix`, `codegen-units` fixé, `SOURCE_DATE_EPOCH`,
+  ordre des entrées trié), sur l'hôte Linux et sur Silex, donnent des
+  **binaires identiques au bit près**, ou chaque différence est expliquée
+  par `xtask repro-diff` (section par section) et corrigée ou documentée.
+  La comparaison n'a de sens qu'à moteur égal : Cranelift contre
+  Cranelift. **Ce qui est comparé, en clair** : l'image de preuve
+  (Cranelift) est identique au bit près entre l'hôte et Silex ; l'image
+  livrée (LLVM) est construite sur l'hôte (7.4) et n'entre pas dans la
+  comparaison.
+
+### 7.4 Versions livrées : LLVM ou Cranelift
+
+Cranelift optimise moins que LLVM (à vérifier par la mesure de 5.7).
+**Décision : les versions livrées restent construites sur l'hôte avec
+LLVM** (performance, priorité 2, avant légèreté et qualité de la
+chaîne). La sécurité (priorité 1) ne départage pas : les deux chaînes
+viennent du même `rustc` construit sur l'hôte (7.3), et « une seule
+chaîne » est un gain de simplicité, pas de confiance ; si une protection
+appliquée par l'une manquait à l'autre (sondes de pile, par exemple — à
+vérifier pour Cranelift), la sécurité l'emporterait sur la performance.
+
+**Le noyau compilé par Cranelift** : la cible `x86_64-unknown-none` est à
+flottants logiciels, sans SSE ni zone rouge, alors que cg_clif déclare
+toujours `sse`/`sse2` sur x86-64. Un noyau qui touche un registre XMM
+corrompt l'état d'un fil utilisateur : c'est une affaire d'intégrité, pas
+de performance. **Décision** : contrôle permanent `xtask check-codegen`,
+qui désassemble (crate `iced-x86`) le texte du noyau et du chargeur et
+refuse toute instruction MMX/SSE/AVX et tout accès sous `rsp` dans un
+gestionnaire d'interruption, exécuté sur l'hôte **dès le jalon 5.1** sur
+un noyau construit par cg_clif, puis sur Silex en 5.6. En cas d'échec :
+correctif de cg_clif (fonctions de la cible respectées), ou proposition
+au propriétaire de limiter la preuve 5.6 à l'espace utilisateur (noyau et
+chargeur construits par l'hôte) — la preuve d'autonomie est diminuée,
+jamais la sécurité.
+
+**`panic = unwind`** : `rustc`, construit par LLVM sur l'hôte, déroule
+normalement. Ce que Cranelift compile **sur Silex** est en `panic=abort`
+par défaut (déroulement de cg_clif expérimental) : coût accepté. Le
+déroulement expérimental est essayé au jalon 5.5 ; à défaut, `sbuild
+test` exécute chaque test `#[should_panic]` dans un processus à part
+(sans option instable : à vérifier).
+Les images construites sur Silex par Cranelift sont des artefacts de
+preuve. On consigne à chaque jalon (CHANGELOG) la comparaison LLVM /
+Cranelift (temps de démarrage, latences des scénarios, taille des
+binaires). Si Cranelift reste à moins de 10 % sur toutes ces mesures,
+les versions livrées passent à la construction sur Silex (gain : une
+seule chaîne à tenir) — décision mécanique, sur mesure.
+
+## 8. Ce que cette étape demande au noyau
+
+Aucun appel système nouveau : N17 (TLS), N18 (attente par adresse), N13,
+N14 (quotas de processeur). La mémoire physique de 8 Gio est prise en
+charge par l'allocateur de trames et les tables du jalon 1.2 sans
+changement (scénario `big-memory`, Silex 0.2.13). **Mais** le jalon 1.5
+est livré et borne un processus à 4 096 projections d'au plus 2 Mio
+chacune (8 Gio au plus, moins la fragmentation) : la fusion des
+projections contiguës est demandée à Basalte (exigence amont A2, jalon
+1.8 ; voir Q10). Les autres exigences envers Basalte et les étapes 2 et 3
+sont dans [`../exigences-amont.md`](../exigences-amont.md).
+
+## 9. Sécurité
+
+- La chaîne d'outils ne reçoit que l'espace de noms de son projet ; une
+  macro procédurale ou un `build.rs` malveillant (code exécuté à la
+  construction) n'a que ces capacités, dans les quotas de la
+  construction — **pas le dossier de l'utilisateur, pas le réseau**.
+- Une macro procédurale s'exécute dans un processus **sans aucune
+  capacité** : elle ne reçoit que ses messages par deux tuyaux, ne voit
+  ni `/src`, ni `/target`, ni le réseau ; elle ne peut que mal répondre.
+  Aucun chargement dynamique : aucune page n'est jamais à la fois
+  inscriptible et exécutable.
+- Les binaires construits sur Silex ne sont pas exécutés sans
+  autorisation de plus que les autres programmes non installés
+  (`run --dev`, étape 3).
+- Code tiers de la chaîne (`rustc`, Cranelift, `wild`, `iced-x86`,
+  `stacker`/`psm`, `memmap2`, `jobserver`, crates vendues) : espace utilisateur seulement, licence permissive
+  vérifiée avant 5.1 (aucune licence à réciprocité), version figée,
+  chaque crate listée et relue dans `docs/dependencies.md` comme toute
+  dépendance tierce (étape 6, 7.6).
+
+## 10. Cibles mesurables
+
+| Mesure | Cible |
+|---|---|
+| `rustc hello.rs` (Cranelift + `wild`) sur Silex | < 1 s sous KVM |
+| Construction de tout l'espace utilisateur sur Silex, 8 cœurs, 8 Gio | < 3 × le temps de la même construction Cranelift sur l'hôte (à mesurer) |
+| Mémoire de pointe d'une construction de l'espace utilisateur | < 6 Gio (quota) |
+| Latence de frappe dans le terminal pendant la construction | p99 < 16 ms |
+| Différences de reproductibilité inexpliquées | 0 |
+
+## 11. Jalons
+
+Versions de Pyrite : l'étape 4 finit à 0.6.0 ; le jalon 5.N donne
+0.(6+N).0. Chaque jalon a son plan dans [`../plans/`](../plans/) (règles
+communes : [`etape-5-0-regles-communes.md`](../plans/etape-5-0-regles-communes.md)).
+
+| Jalon | Version | Contenu | Preuve principale |
+|---|---|---|---|
+| [5.1](../plans/etape-5-1-rustc-construit-sur-l-hote.md) | 0.7.0 | `rustc` pour Silex construit sur l'hôte (statique, Cranelift seul) ; `wild` choisi et éprouvé ; `silex-pe` ; noyau construit par cg_clif sous `check-codegen` ; rapport d'étude chiffré | scénario `rustc-version` : `host: x86_64-unknown-silex`, aucune trace de LLVM ; `clif-kernel` sur l'hôte : le noyau construit par cg_clif démarre et passe `check-codegen` |
+| [5.2](../plans/etape-5-2-hello-world-sur-silex.md) | 0.8.0 | `rustc` + Cranelift + `wild` sur Silex, sans macros procédurales | scénario `hello-on-silex` : `rustc hello.rs` puis `./hello` → `Bonjour depuis Silex, compilé sur Silex` ; temps consigné |
+| [5.3](../plans/etape-5-3-macros-assembleur-edit.md) | 0.9.0 | macros procédurales en processus sans capacité ; `silex-as` ; `edit` | scénario `proc-macro` : une crate qui dérive `serde::Serialize` (vendue) se compile et s'exécute ; `edit` ; `asm-on-silex` |
+| [5.4](../plans/etape-5-4-sbuild-premier-crate-du-noyau.md) | 0.10.0 | `sbuild`, `build.rs`, espaces de travail, quotas ; premier crate `no_std` du noyau construit sur Silex | `sbuild-build` : un projet de 3 crates avec `build.rs` et dépendances vendues ; latence du terminal p99 < 16 ms pendant la construction ; refus au-delà du quota mémoire (`quota.memory`) |
+| [5.5](../plans/etape-5-5-xtask-espace-utilisateur.md) | 0.11.0 | `xtask` sur Silex ; tout l'espace utilisateur ; tests des crates de logique | `xtask-on-silex` : `xtask build --user` ; `sbuild test` des crates pures passe sur Silex |
+| [5.6](../plans/etape-5-6-silex-construit-silex.md) | 0.12.0 | **Silex construit Silex** : noyau, chargeur (`silex-pe`), espace utilisateur | `self-host` : construction sur Silex → `/exchange/boot` → l'hôte démarre cette arborescence → scénarios `stage3` et `std-tests` réussis |
+| [5.7](../plans/etape-5-7-reproductibilite-llvm-cranelift.md) | 0.13.0 | Reproductibilité et comparaison LLVM / Cranelift | `repro` : empreintes SHA-256 de l'image de preuve identiques entre l'hôte (Cranelift) et Silex, ou liste vide de différences inexpliquées par `xtask repro-diff` ; mesures de 7.4 consignées |
+
+**Point de décision du jalon 5.1** : si le `rustc` statique sans LLVM
+n'est pas obtenu dans le délai fixé (seuil à fixer, Q18 de
+[`questions-ouvertes.md`](questions-ouvertes.md)), on ne bascule pas vers
+LLVM natif (écarté, 2) mais vers l'ordre B du README de Silex (2.3 : bureau
+en compilation croisée depuis l'hôte, sans changement de code) et le
+propriétaire en est informé.
+
+À la fin de l'étape : Silex est un **système minimal viable** — il se
+construit lui-même.
+
+## 12. Laissé aux plans
+
+- Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.
+- Protocole du pont `proc_macro` entre `rustc` et le processus d'une
+  macro (5.3).
+- Format de `silex-as` (sous-ensemble d'instructions et de directives).
+- Contenu de `/system/toolchain` et sa taille sur le disque.
+
+## 13. Risques
+
+| N° | Risque | Parade |
+|---|---|---|
+| R1 | Les dépendances de `rustc` supposent `unix` ou `windows` partout | inventaire chiffré à 5.1 ; correctifs locaux ; point de décision de 5.1 (11) |
+| R2 | `sbuild` diverge du comportement de `cargo` | comparaison sur l'hôte contre `cargo build -v` (`sbuild-vs-cargo`, 5.4) ; plan résolu par `cargo metadata` sur l'hôte au départ |
+| R3 | Cranelift ne traite pas tout l'assembleur du noyau | `silex-as` ; en dernier lieu, le noyau garde son assembleur dans `global_asm!` en fichiers `.s` assemblés par `silex-as` |
+| R4 | Mémoire : les grosses crates dépassent 6 Gio | `codegen-units` et `-j` réduits par `sbuild` (6) ; machine à 16 Gio pour la preuve 5.6 seulement |
+| R5 | Non-reproductibilité (ordre de parallélisme, chemins) | options fixées en 7.3 ; `repro-diff` |
+| R6 | Construction trop lente pour développer le bureau sur Silex | mesures consignées ; la compilation croisée depuis l'hôte reste possible à tout moment, mêmes sources |
+| R7 | cg_clif émet du SSE dans le noyau | `check-codegen` dès 5.1 ; correctif de cg_clif ou preuve 5.6 limitée à l'espace utilisateur, sur décision du propriétaire (7.4) |
+| R8 | Le correctif de `rustc` (statique) grossit au point que chaque montée de version coûte des jours | une seule montée de version, au début de 4.1, puis gel jusqu'à la fin de 5.7 (Q11) ; série mesurée à chaque jalon |
+
+## 14. Points à vérifier
+
+- `wild` : formats produits, scripts d'édition de liens (`linker.ld` du
+  noyau), parallélisme, déterminisme ; dernière version compatible avec
+  la version de Rust épinglée (Q11).
+- `rustc_codegen_cranelift` : prise en charge de `asm!` et `global_asm!`,
+  déroulement expérimental (`panic = unwind`), sondes de pile (7.4).
+- Choix du moteur Cranelift sans option instable (`-Zcodegen-backend`) :
+  moteur par défaut de la chaîne reconstruite par `x.py`
+  (`codegen-backends = ["cranelift"]` pour la cible), sur l'hôte comme
+  sur Silex.
+- Construction statique de `rustc` (`rustc_driver` en `rlib`) par `x.py`.
+- Symboles et forme d'un exécutable de macro procédurale lié
+  statiquement.
+- `memmap2` dans `rustc_metadata` (repli `Vec`).
+- Crate `iced-x86` : licence, encodeur utilisable en `no_std`.

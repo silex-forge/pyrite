@@ -1,0 +1,105 @@
+# Pyrite
+
+Pyrite est le **compilateur Rust du système d'exploitation Silex** : la
+chaîne de compilation qui, à terme, tournera sur Silex même — `rustc`
+avec le générateur de code Cranelift, un éditeur de liens, un assembleur,
+un outil de construction et le portage de la bibliothèque standard de
+Rust. Son but : que **Silex compile Silex**.
+
+La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
+frappe contre le silex. Et Rust, c'est la rouille du fer.
+
+**État : 0.1.0 — conception et plans, aucun code.** Ce dépôt contient la
+conception, l'étude de faisabilité sourcée et les plans de jalons, pour
+que le travail démarre sans temps mort. Rien n'est encore construit, rien
+ne tourne ; aucune des cibles chiffrées ci-dessous n'est mesurée.
+
+## Place dans Silex
+
+Silex est un système d'exploitation écrit en Rust, à micro-noyau à
+capacités. Il est découpé en projets à noms de pierres :
+
+| Projet | Rôle |
+|---|---|
+| **Silex** | le système (dépôt `yrbane/silex`) : services, pilotes, fichiers, terminal, bureau, outillage `xtask` |
+| **Basalte** | le noyau : mémoire, ordonnancement, messages, capacités |
+| **Jaspe** | la boîte à outils graphique |
+| **Pyrite** | le compilateur : bibliothèque standard, `rustc`, éditeur de liens, assembleur, outil de construction |
+
+L'ordre de construction du système est : noyau → pilotes → fichiers et
+terminal → **bibliothèque standard** (étape 4) → **compilateur** (étape 5,
+« Silex compile Silex ») → bureau → réseau. Pyrite couvre les étapes 4
+et 5. Il dépend de ce que Basalte et les étapes 2 et 3 de Silex doivent
+fournir, listé avec le jalon où l'ajouter dans
+[`docs/exigences-amont.md`](docs/exigences-amont.md).
+
+## Stratégie
+
+Décidée le 2026-12-09, après l'[étude de faisabilité](docs/etude/faisabilite.md) :
+
+- **`rustc` construit sur l'hôte** pour la cible `x86_64-unknown-silex`,
+  **lié statiquement** (un seul binaire), avec **Cranelift** pour seul
+  générateur de code : ni LLVM ni C++ sur Silex.
+- **Éditeur de liens `wild`**, écrit en Rust (MIT OR Apache-2.0).
+- **Assembleur maison** (`silex-as`), réduit au sous-ensemble x86-64 que
+  le projet écrit.
+- **Macros procédurales** : chacune est un exécutable lancé dans un
+  **processus séparé, sans aucune capacité** ; elle ne parle à `rustc`
+  que par deux tuyaux. Aucun chargement dynamique.
+- **Outil de construction maison** (`sbuild`), qui lit `Cargo.toml` et
+  `Cargo.lock`, plutôt que `cargo` (qui dépend sans option de `curl`,
+  `libgit2` et `gix`).
+- **Bibliothèque standard** posée sur `rt`, la bibliothèque d'exécution de
+  Silex, sans `libc` ; chaîne reconstruite depuis la version **stable**
+  épinglée de Rust et une série de correctifs versionnée.
+
+**Écartée** : la voie « LLVM natif » (LLVM, une `libc` et `libc++` portés
+sur Silex). Elle a fait ses preuves ailleurs (Motor OS), mais importe une
+`libc` et plusieurs millions de lignes de C++ ; ce n'est pas un repli.
+
+**Coût accepté** : le code produit sur Silex par Cranelift est moins
+optimisé (les versions livrées restent construites sur l'hôte avec LLVM) ;
+`panic = unwind` est expérimental pour ce que Cranelift compile ; et le
+noyau construit par Cranelift passe un contrôle par désassemblage qui
+refuse toute instruction touchant un registre XMM.
+
+## Feuille de route
+
+Les versions de Pyrite suivent les jalons : 0.1.0 est la conception, le
+jalon 4.N livre 0.(1+N).0, le jalon 5.N livre 0.(6+N).0. Aucun n'est
+commencé.
+
+| Jalon | Version | Contenu |
+|---|---|---|
+| [4.1](docs/plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | cible `x86_64-unknown-silex`, chaîne reconstruite, `std` minimale |
+| [4.2](docs/plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | fichiers, environnement, temps |
+| [4.3](docs/plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | fils, synchronisation, déroulement, aléa |
+| [4.4](docs/plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | processus, tuyaux, `std::os::silex` |
+| [4.5](docs/plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | exécuteur de tests, tests de `std`, crates ordinaires |
+| [5.1](docs/plans/etape-5-1-rustc-construit-sur-l-hote.md) | 0.7.0 | `rustc` pour Silex construit sur l'hôte ; décisions mesurées |
+| [5.2](docs/plans/etape-5-2-hello-world-sur-silex.md) | 0.8.0 | « hello world » compilé sur Silex |
+| [5.3](docs/plans/etape-5-3-macros-assembleur-edit.md) | 0.9.0 | macros procédurales en processus, assembleur, éditeur `edit` |
+| [5.4](docs/plans/etape-5-4-sbuild-premier-crate-du-noyau.md) | 0.10.0 | `sbuild` ; premier crate `no_std` du noyau construit sur Silex |
+| [5.5](docs/plans/etape-5-5-xtask-espace-utilisateur.md) | 0.11.0 | `xtask` sur Silex ; tout l'espace utilisateur |
+| [5.6](docs/plans/etape-5-6-silex-construit-silex.md) | 0.12.0 | le noyau et le chargeur : Silex construit Silex |
+| [5.7](docs/plans/etape-5-7-reproductibilite-llvm-cranelift.md) | 0.13.0 | image de preuve identique au bit près ; LLVM contre Cranelift |
+
+Règles communes des plans :
+[étape 4](docs/plans/etape-4-0-regles-communes.md),
+[étape 5](docs/plans/etape-5-0-regles-communes.md).
+
+## Documentation
+
+- Conceptions : [étape 4, bibliothèque standard](docs/design/etape-4-bibliotheque-standard.md),
+  [étape 5, compilateur](docs/design/etape-5-compilateur.md).
+- [Questions ouvertes](docs/design/questions-ouvertes.md), chacune avec
+  sa recommandation (et celles déjà tranchées).
+- [Étude de faisabilité sourcée](docs/etude/faisabilite.md).
+- [Exigences amont](docs/exigences-amont.md) envers Basalte et Silex.
+- [Plans des jalons](docs/plans/).
+- [Journal des versions](CHANGELOG.md).
+
+## Licence
+
+Double licence, au choix : [MIT](LICENSE-MIT) ou
+[Apache-2.0](LICENSE-APACHE). Voir aussi [`NOTICE`](NOTICE).

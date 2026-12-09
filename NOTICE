@@ -1,0 +1,9 @@
+Pyrite
+Copyright (c) les auteurs de Pyrite — MIT OR Apache-2.0
+(voir LICENSE-MIT et LICENSE-APACHE)
+
+Pyrite est la chaîne de compilation du système Silex. Ce dépôt ne
+contient à ce jour que de la documentation (conception, étude, plans) ;
+il ne contient aucune ressource tierce. Les projets tiers cités (Rust,
+rustc_codegen_cranelift, wild, Motor OS…) le sont par référence, sans
+copie de leur code.
