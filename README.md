@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.1.0 — conception et plans, aucun code.** Ce dépôt contient la
+**État : 0.1.1 — conception et plans, aucun code.** Ce dépôt contient la
 conception, l'étude de faisabilité sourcée et les plans de jalons, pour
 que le travail démarre sans temps mort. Rien n'est encore construit, rien
 ne tourne ; aucune des cibles chiffrées ci-dessous n'est mesurée.
@@ -21,7 +21,7 @@ capacités. Il est découpé en projets à noms de pierres :
 
 | Projet | Rôle |
 |---|---|
-| **Silex** | le système (dépôt `yrbane/silex`) : services, pilotes, fichiers, terminal, bureau, outillage `xtask` |
+| **Silex** | le système (dépôt `silex-forge/silex`) : services, pilotes, fichiers, terminal, bureau, outillage `xtask` |
 | **Basalte** | le noyau : mémoire, ordonnancement, messages, capacités |
 | **Jaspe** | la boîte à outils graphique |
 | **Pyrite** | le compilateur : bibliothèque standard, `rustc`, éditeur de liens, assembleur, outil de construction |

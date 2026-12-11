@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 — 2026-12-11 · « Chez silex-forge »
+
+Les dépôts de Silex et de ses pierres sont transférés du compte `yrbane` à l'organisation GitHub `silex-forge`.
+
+- README : le dépôt Silex est cité sous `silex-forge/silex` (les anciennes adresses redirigent).
+- Aucun changement de contenu technique ; pas de code, pas de test à lancer (le dépôt n'a pas de porte de qualité).
+
 ## 0.1.0 — 2026-12-09 · « Conception et plans »
 
 - Création de Pyrite, le compilateur Rust du système Silex (bibliothèque standard, `rustc`, éditeur de liens, assembleur, outil de construction). Aucun code : conception, étude et plans.
