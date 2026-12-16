@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 — 2026-12-16 · « Transmettre le journal et les fichiers »
+
+- **Basalte `d28feb5` (0.13.0) épinglé** (`basalte.rev`) : il publie A21 (`rustc-dep-of-std` sur `basalte-bootimg`) et A22 (`log+give`, `endpoint:<service>+give`). Le correctif provisoire `toolchain/amont/basalte-0001-bootimg-rustc-dep-of-std.patch` est retiré ; `std` se construit sur la copie intacte de Basalte.
+- **Journal et fichiers transmis** : le manifeste de `std-process` déclare `log+give` et `endpoint:fs+give` ; l'enfant reçoit `log` et `fs` et écrit lui-même au journal (`inherited line, own log: yes`) et lit `Ardoise.txt` par un chemin relatif à son dossier `/Documents` (`relative read`). Aucun changement de `std` : elle ne donnait déjà que les poignées qu'elle peut donner.
+- **Scénario `std-process-relais`** (nouveau, avec et sans KVM) : les mêmes programmes, journal et fichiers déclarés sans `+give` ; l'enfant n'a pas de fichiers (`no files`) et sa sortie héritée passe par le relais du parent (`own log: no`). `scenario.sh` accepte une variante qui reprend le programme d'un autre scénario.
+- Espace de noms (`CommandExt::namespace` sur `Loader::spawn_in`) : pas dans cette version, il attend Ardoise 0.16.0.
+- README, conception (9.4, jalons), plan 4.4, exigences amont (A21, A22 fournies ; A4 en forme) à jour.
+
 ## 0.5.0 — 2026-12-16 · « Lancer un programme »
 
 Jalon 4.4 : processus, tuyaux, `std::os::silex`, sur Basalte 0.12.0.

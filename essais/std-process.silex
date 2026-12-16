@@ -4,7 +4,9 @@
 # tuyaux, code de sortie, faute et débordement de l'enfant, mise à mort.
 #
 # Le parent tient l'image de démarrage (pour y trouver l'enfant), le
-# journal et le service de fichiers, qu'il donne à chaque enfant ; les
+# journal et le service de fichiers, déclarés transmissibles (`+give`,
+# Basalte 0.13.0) : il les donne à chaque enfant, qui écrit et lit
+# directement ; les
 # enfants sont pris sur son quota (16 Mio chacun, deux au plus en même
 # temps).
 [system]
@@ -20,7 +22,7 @@ restart = 5/30s
 [std]
 source = boot:std-process
 after = [fs]
-caps = [endpoint:fs, log, boot-image]
+caps = [endpoint:fs+give, log+give, boot-image]
 quota = 64M
 priority = service
 restart = never

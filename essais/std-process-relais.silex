@@ -1,0 +1,22 @@
+# Scénario `std-process-relais` : les programmes de `std-process`, mais
+# le journal et le service de fichiers sont déclarés sans `+give` : le
+# parent ne peut pas les donner. L'enfant n'a pas de fichiers et sa sortie
+# héritée passe par un tuyau que le parent relaie vers son journal.
+[system]
+reserve = 128M
+
+[fs]
+source = boot:ardoised
+caps = [receive, log]
+quota = 24M
+priority = service
+restart = 5/30s
+
+[std]
+source = boot:std-process
+after = [fs]
+caps = [endpoint:fs, log, boot-image]
+quota = 64M
+priority = service
+restart = never
+role = check

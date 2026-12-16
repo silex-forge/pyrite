@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.5.0 — `std` qui lance des processus.** Un programme Rust
+**État : 0.5.1 — `std` qui lance des processus.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -23,8 +23,9 @@ qu'elle synchronise sur les futex du noyau, déroule la pile sur une
 panique quand le programme est construit avec `panic = unwind`, dit
 quel fil a débordé de sa pile, et lance d'autres programmes : arguments,
 environnement, dossier, tuyaux dans les deux sens, code de sortie, faute
-de l'enfant. Écrire des fichiers, l'espace de noms, les fichiers chez un
-enfant et le réseau ne sont pas encore pris en charge (liste dans la
+de l'enfant, à qui il transmet son journal et ses fichiers quand le
+manifeste le permet (`+give`). Écrire des fichiers, l'espace de noms et
+le réseau ne sont pas encore pris en charge (liste dans la
 [conception](docs/design/etape-4-bibliotheque-standard.md), 9.2).
 `rustc` lui-même n'est pas encore reconstruit (voie légère, jalon 5.1).
 
@@ -41,11 +42,11 @@ première construction). L'intégration continue
 
 | Commande | Effet |
 |---|---|
-| `scripts/basalte.sh [--build]` | copie de Basalte à la révision de `basalte.rev` sous `target/`, avec les correctifs provisoires de `toolchain/amont/` (copie seulement) ; avec `--build`, son chargeur et ses outils |
+| `scripts/basalte.sh [--build]` | copie de Basalte à la révision de `basalte.rev` sous `target/`, avec les correctifs provisoires de `toolchain/amont/` s'il y en a (copie seulement ; aucun depuis 0.5.1) ; avec `--build`, son chargeur et ses outils |
 | `scripts/ardoise.sh [--build]` | copie d'Ardoise à la révision de `ardoise.rev` sous `target/` (dont `ardoise-proto`, que prend `std::fs`) ; avec `--build`, son service de fichiers `ardoised` |
 | `scripts/std.sh [exemples/<programme>]` | `core`, `alloc`, `std` corrigées (`toolchain/patches/`) et le programme, pour la cible |
 | `scripts/cible.sh` | compare la spécification de la cible lue par `rustc` au fichier attendu |
-| `scripts/scenario.sh <scénario> [--sans-kvm] [--smp <n>]` | image de Basalte avec le programme (`std-hello`, `std-panique`, `std-fs`, `std-fils`, `std-pile`, `std-unwind`, `std-process`), démarrée sous QEMU sur n cœurs et journal jugé par `pyrite-banc` (banc commun `gres-banc` de Grès) |
+| `scripts/scenario.sh <scénario> [--sans-kvm] [--smp <n>]` | image de Basalte avec le programme (`std-hello`, `std-panique`, `std-fs`, `std-fils`, `std-pile`, `std-unwind`, `std-process`, `std-process-relais`), démarrée sous QEMU sur n cœurs et journal jugé par `pyrite-banc` (banc commun `gres-banc` de Grès) |
 | `scripts/porte.sh` | porte de qualité complète (format, clippy, essais, Miri, cible, scénarios avec et sans KVM) |
 
 Organisation : `toolchain/` (spécification de la cible, série de
@@ -121,7 +122,7 @@ apporté le bloc de lancement, le chargeur `spawn`, le relais de faute
 | [4.1](docs/plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | cible `x86_64-unknown-silex`, `std` minimale (livré, voie légère) |
 | [4.2](docs/plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | fichiers, environnement, temps (livré en partie : temps, fichiers en lecture seule ; écriture et environnement à suivre) |
 | [4.3](docs/plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | fils, synchronisation, déroulement, aléa (livré ; débordement de pile dit et `available_parallelism` depuis 0.5.0) |
-| [4.4](docs/plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | processus, tuyaux, `std::os::silex` (livré ; espace de noms (A4) et fichiers chez un enfant (A22) attendent Basalte) |
+| [4.4](docs/plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | processus, tuyaux, `std::os::silex` (livré ; journal et fichiers transmis à l'enfant depuis 0.5.1 ; espace de noms après Ardoise 0.16.0) |
 | [4.5](docs/plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | exécuteur de tests, tests de `std`, crates ordinaires |
 | [5.1](docs/plans/etape-5-1-rustc-construit-sur-l-hote.md) | 0.7.0 | `rustc` pour Silex construit sur l'hôte ; décisions mesurées |
 | [5.2](docs/plans/etape-5-2-hello-world-sur-silex.md) | 0.8.0 | « hello world » compilé sur Silex |

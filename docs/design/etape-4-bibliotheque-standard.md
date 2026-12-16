@@ -397,11 +397,14 @@ lancement `basalte-manifest::launch`, appel 32
   mise à mort). `std::os::silex::process::ExitStatusExt::fault` rend le
   vecteur et l'adresse.
 - **Ce que l'enfant reçoit.** Seulement des poignées nommées : `log` et
-  `fs` si le parent tient le droit `DUPLICATE` sur les siennes (`init`
-  ne le donne pas : exigence A22), les tuyaux de ses flux, et celles de
-  `CommandExt::grant`. Sans journal partageable, une sortie héritée est
-  relayée : un tuyau dont un fil du parent recopie le contenu vers sa
-  propre sortie. Un enfant d'un service n'a donc pas encore de fichiers.
+  `fs` si le parent tient le droit `DUPLICATE` sur les siennes (pour un
+  service : `log+give`, `endpoint:<service>+give` au manifeste, Basalte
+  0.13.0, exigence A22 ; jamais par défaut), les tuyaux de ses flux, et
+  celles de `CommandExt::grant`. L'enfant écrit alors lui-même au journal
+  du parent et lit par son service de fichiers (scénario `std-process`).
+  Sans journal transmissible, une sortie héritée est relayée : un tuyau
+  dont un fil du parent recopie le contenu vers sa propre sortie, et
+  l'enfant n'a pas de fichiers (scénario `std-process-relais`).
 - **Tuyaux.** Un anneau de 64 Kio (`silex_rt_std::ring`, essayé sur
   l'hôte et sous Miri : bouclage, fin, lecteur fermé, en-tête hostile,
   producteur et consommateur concurrents) dans une `Memory` partagée,
@@ -447,7 +450,7 @@ communes : [`etape-4-0-regles-communes.md`](../plans/etape-4-0-regles-communes.m
 | [4.1](../plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | Série de correctifs, cible, construction ~~B~~ par la voie légère (9.1) ; `std` minimale (allocation, `stdout`, `exit`, `abort`, `panic = abort` provisoire) ; fils et `thread_local!` natif reportés (A3) | scénario `std-hello` : `std: hello from std` au journal du noyau, code de sortie 0 (livré) ; `std-panique` : message de panique puis `abort` (livré) ; `std-tls` : reporté, exige A3 |
 | [4.2](../plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | `fs`, `env`, temps ; espace de noms, dossier courant, environnement dans le bloc de démarrage ; **livré en 0.3.0 : temps, `fs` en lecture seule sur `ardoised` ; `env` vide faute de bloc de démarrage ; écriture à suivre** | scénario `std-fs` : écrire, lire, renommer, lister, supprimer sous `/data` ; `metadata().modified()` à moins de 1 s de `SystemTime::now()` ; `File::open("/system/…")` sans préfixe → `NotFound` ; `..` au-delà de `/data` → `NotFound` ; résultat vérifié hors ligne par `xtask disk ls` |
 | [4.3](../plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | Fils, synchronisation, `park`, déroulement (`panic = unwind`), aléa | scénario `std-fils` (livré, 1 et 4 cœurs) : fils, `Mutex` (4 × 10 000), `Condvar`, `RwLock`, `Once`, `park`, canaux, `scope`, `thread_local!`, places réemployées, piles bornées, clés de `HashMap` différentes d'un fil à l'autre, fichiers lus par 4 fils ; `std-unwind` (livré) : `catch_unwind`, destructeurs, panique d'un fil, double panique → `abort` ; `std-pile` (livré) : débordement → faute, message `has overflowed its stack` depuis 0.5.0 |
-| [4.4](../plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | `process`, tuyaux, `std::os::silex` ; **livré en 0.5.0 sans espace de noms (A4) ni fichiers chez l'enfant (A22)** | scénario `std-process` : un parent lance un enfant avec arguments, environnement et sortie en tuyau, lit `bonjour 42`, code de sortie 3 ; l'enfant liste son espace de noms → exactement `/config /cache /data` ; avec `namespace("/src", …)` → `/src` en plus ; **livré** : `std-process` lance `std-enfant` (arguments, environnement, dossier, `stdin`/`stdout`/`stderr` en tuyaux, code 7, 1 Mio par `cat`, faute vue (vecteur 14, adresse), débordement de sa pile, sortie héritée relayée, `Stdio::null`, `kill`, programme absent), avec et sans KVM |
+| [4.4](../plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | `process`, tuyaux, `std::os::silex` ; **livré en 0.5.0 sans espace de noms (A4) ; journal et fichiers transmis à l'enfant depuis 0.5.1 (A22)** | scénario `std-process` : un parent lance un enfant avec arguments, environnement et sortie en tuyau, lit `bonjour 42`, code de sortie 3 ; l'enfant liste son espace de noms → exactement `/config /cache /data` ; avec `namespace("/src", …)` → `/src` en plus ; **livré** : `std-process` lance `std-enfant` (arguments, environnement, dossier, `stdin`/`stdout`/`stderr` en tuyaux, code 7, 1 Mio par `cat`, faute vue (vecteur 14, adresse), débordement de sa pile, journal et fichiers transmis (0.5.1), `Stdio::null`, `kill`, programme absent) et `std-process-relais` (sans `+give` : sortie relayée, pas de fichiers), avec et sans KVM |
 | [4.5](../plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | Exécuteur de tests sous QEMU (`runner` de `cargo` → `xtask`), crates ordinaires vendues | scénario `std-tests` : une sélection des tests de `std` (fichiers, fils, processus, collections, formatage) et les tests de `regex`, `serde_json`, `memchr` (vendues pour les tests, licences permissives à vérifier, listées dans `docs/dependencies.md`) passent sur Silex — liste des tests et nombre de réussites comparés à l'hôte ; mesures de 10 consignées dans le CHANGELOG |
 
 À la fin de l'étape : un programme Rust ordinaire, construit sur l'hôte,

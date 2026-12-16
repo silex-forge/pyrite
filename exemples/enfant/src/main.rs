@@ -2,15 +2,21 @@
 //! ce qu'il fait dépend de son premier argument.
 //!
 //! - `echo <mots…>` : écrit sur `stdout` ses arguments, la variable
-//!   `PYRITE`, son dossier courant, puis ce qu'il lit sur `stdin` ; écrit
-//!   `to stderr` sur `stderr` ; finit avec 7.
+//!   `PYRITE`, son dossier courant, la première ligne d'`Ardoise.txt` lue
+//!   par un chemin relatif (`relative ok …` si le parent lui a transmis le
+//!   service de fichiers, `relative error …` sinon),
+//!   puis ce qu'il lit sur `stdin` ; écrit `to stderr` sur `stderr` ;
+//!   finit avec 7.
 //! - `cat` : recopie `stdin` sur `stdout` jusqu'à la fin, finit avec 0.
 //! - `quick` : écrit `quick` et finit avec 0.
 //! - `fault` : écrit à une adresse jamais projetée (faute de page).
 //! - `overflow` : récursion sans fin sur le fil principal (débordement).
 //! - `silent` : écrit une ligne sur `stdout`, fermé par le parent.
-//! - `inherit` : écrit `inherited line` sur `stdout`, hérité du parent.
+//! - `inherit` : écrit `inherited line, own log: <oui ou non>` sur
+//!   `stdout`, hérité du parent (journal transmis, ou relais du parent).
 //! - `wait` : attend sur `stdin`, que le parent ne ferme pas.
+
+#![feature(silex_ext)]
 
 use std::hint::black_box;
 use std::io::{Read, Write};
@@ -34,6 +40,12 @@ fn echo(words: &[String]) -> i32 {
         std::env::var("PYRITE").unwrap_or_default()
     );
     let _ = writeln!(out, "cwd {}", cwd.unwrap_or_else(|e| format!("{e:?}")));
+    let first = std::fs::read_to_string("Ardoise.txt")
+        .map(|t| t.lines().next().unwrap_or_default().to_string());
+    let _ = match first {
+        Ok(line) => writeln!(out, "relative ok {line}"),
+        Err(e) => writeln!(out, "relative error {:?}", e.kind()),
+    };
     let mut input = String::new();
     let _ = std::io::stdin().read_to_string(&mut input);
     let _ = write!(out, "stdin {input}");
@@ -66,7 +78,11 @@ fn main() {
             1
         }
         Some("inherit") => {
-            println!("inherited line");
+            let own = std::os::silex::env::named_handle("log").is_some();
+            println!(
+                "inherited line, own log: {}",
+                if own { "yes" } else { "no" }
+            );
             0
         }
         Some("silent") => {

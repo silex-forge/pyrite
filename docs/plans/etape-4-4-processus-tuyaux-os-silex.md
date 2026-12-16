@@ -13,10 +13,12 @@ livré : `std-process` (avec et sans KVM) ; `std-pile` dit désormais le
 débordement. Écarts :
 
 - pas d'espace de noms (`std-process-ns`, `CommandExt::namespace`) :
-  Basalte n'a pas encore d'espace de noms des fichiers (A4) ;
-- un enfant d'un service n'a ni journal ni fichiers : `init` donne `log`
-  et `endpoint:` sans `DUPLICATE` (A22) ; `std` relaie sa sortie
-  héritée par un tuyau ;
+  Basalte 0.13.0 en a la forme (`Loader::spawn_in`, `Launch::namespace`),
+  mais le sous-arbre servi attend Ardoise 0.16.0 ; à faire après elle ;
+- journal et fichiers chez l'enfant d'un service : depuis 0.5.1, par
+  `log+give` et `endpoint:fs+give` au manifeste (Basalte 0.13.0, A22) ;
+  sans eux, `std` relaie la sortie héritée par un tuyau et l'enfant n'a
+  pas de fichiers (scénario `std-process-relais`) ;
 - `std-pipe-stress` réduit à 1 Mio par `cat` sur 1 cœur (Basalte 0.12.0
   compte 1 cœur pour les fils) ; `std-kill` fondu dans `std-process`
   (l'enfant d'un enfant tué n'est pas essayé) ;

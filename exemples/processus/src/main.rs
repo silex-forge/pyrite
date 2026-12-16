@@ -4,13 +4,17 @@
 //! Le scénario `std-process` attend, dans l'ordre :
 //!
 //! - `self: pid known, no args, cwd /, cores N` ;
-//! - `echo: args un deux, env PYRITE=oui, cwd /Documents, stdin echoed, stderr apart, exit code 7` ;
+//! - `echo: args un deux, env PYRITE=oui, cwd /Documents, relative read, stdin echoed, stderr apart, exit code 7`
+//!   (l'enfant lit un fichier par le service que le parent lui transmet,
+//!   `endpoint:fs+give` au manifeste ; `no files` à la place de
+//!   `relative read` sans `+give`, scénario `std-process-relais`) ;
 //! - `cat: 1 MiB through a pipe, same bytes` ;
 //! - `fault: vector 14 at 0x10` ;
 //! - `overflow: the child aborted` (et, plus haut, la ligne de l'enfant
 //!   `thread 'main' has overflowed its stack`) ;
-//! - `inherited line` (écrite par l'enfant, relayée par le parent) puis
-//!   `inherit: relayed` ;
+//! - `inherited line, own log: yes` (écrite par l'enfant dans le journal
+//!   que le parent lui transmet, `log+give` au manifeste ; `own log: no`
+//!   sans `+give` : le parent relaie) puis `inherit: done` ;
 //! - `null: nothing written` ;
 //! - `kill: killed, stdout ends, stdin broken` ;
 //! - `missing: NotFound` ;
@@ -65,13 +69,33 @@ fn echo() -> Result<(), String> {
         .map_err(|e| format!("output {e:?}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let expected = "args un deux\nenv PYRITE=oui\ncwd /Documents\nstdin bonjour\n";
+    let lines: Vec<&str> = stdout.lines().collect();
+    // Fichiers transmis (`endpoint:fs+give`) : l'enfant lit ; sinon il
+    // dit l'erreur, et la sortie le montre.
+    let files = lines.get(3).is_some_and(|l| l.starts_with("relative ok "));
+    let relative = files
+        || lines
+            .get(3)
+            .is_some_and(|l| l.starts_with("relative error "));
+    let expected = [
+        "args un deux",
+        "env PYRITE=oui",
+        "cwd /Documents",
+        "",
+        "stdin bonjour",
+    ];
+    let same = lines.len() == 5
+        && lines
+            .iter()
+            .zip(expected)
+            .all(|(l, e)| e.is_empty() || *l == e);
     check(
-        stdout == expected && stderr == "to stderr\n" && out.status.code() == Some(7),
+        same && relative && stderr == "to stderr\n" && out.status.code() == Some(7),
         format!("echo: {stdout:?} {stderr:?} {}", out.status),
     )?;
+    let read = if files { "relative read" } else { "no files" };
     println!(
-        "echo: args un deux, env PYRITE=oui, cwd /Documents, stdin echoed, stderr apart, exit code 7"
+        "echo: args un deux, env PYRITE=oui, cwd /Documents, {read}, stdin echoed, stderr apart, exit code 7"
     );
     Ok(())
 }
@@ -143,7 +167,7 @@ fn inherit() -> Result<(), String> {
         .status()
         .map_err(|e| format!("inherit {e:?}"))?;
     check(status.success(), format!("inherit {status}"))?;
-    println!("inherit: relayed");
+    println!("inherit: done");
     Ok(())
 }
 

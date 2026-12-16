@@ -16,8 +16,8 @@
 #    en-têtes de programme dans le premier segment (`std` y lit le modèle
 #    du bloc de chaque fil) ;
 # 7. scénarios QEMU `std-hello`, `std-panique`, `std-fs`, `std-fils` (1 et
-#    4 cœurs), `std-pile`, `std-unwind` et `std-process` (qui lance
-#    `std-enfant`), avec KVM (s'il est là) et sans KVM, jugés par
+#    4 cœurs), `std-pile`, `std-unwind`, `std-process` et
+#    `std-process-relais` (qui lancent `std-enfant`), avec KVM (s'il est là) et sans KVM, jugés par
 #    `pyrite-banc` sur le banc commun `gres-banc` ;
 # 8. dossiers de construction sous 10 Gio.
 #
@@ -104,7 +104,7 @@ for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs,fi
     echo "$elf : $(stat -c %s "$elf") octets, conforme"
 done
 
-for scenario in std-hello std-panique std-fs std-fils std-pile std-unwind std-process; do
+for scenario in std-hello std-panique std-fs std-fils std-pile std-unwind std-process std-process-relais; do
     step "scénario $scenario"
     scripts/scenario.sh "$scenario"
     scripts/scenario.sh "$scenario" --sans-kvm

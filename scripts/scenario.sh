@@ -34,9 +34,13 @@
 #   lance `std-enfant` (exemples/enfant, dans l'image de démarrage, absent
 #   du manifeste) par `std::process::Command` : arguments, environnement,
 #   dossier, tuyaux dans les deux sens (1 Mio par `cat`), code de sortie,
-#   faute de l'enfant (vecteur et adresse), débordement de sa pile, sortie
-#   héritée relayée, sortie fermée, mise à mort, programme absent, mesure
+#   faute de l'enfant (vecteur et adresse), débordement de sa pile, journal
+#   et fichiers transmis (`+give`), sortie fermée, mise à mort, programme absent, mesure
 #   d'`output()` ; QEMU sort avec 33.
+# - `std-process-relais` : les mêmes programmes, journal et fichiers
+#   déclarés sans `+give` : l'enfant n'a pas de fichiers (`no files`) et
+#   sa sortie héritée passe par le relais du parent (`own log: no`) ;
+#   QEMU sort avec 33.
 #
 # `--smp <n>` donne n cœurs à la machine (1 par défaut).
 #
@@ -54,11 +58,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
 
-usage="usage : scripts/scenario.sh <std-hello|std-panique|std-fs|std-fils|std-pile|std-unwind|std-process> [--sans-kvm] [--smp <n>]"
+usage="usage : scripts/scenario.sh <std-hello|std-panique|std-fs|std-fils|std-pile|std-unwind|std-process|std-process-relais> [--sans-kvm] [--smp <n>]"
 name="${1:?$usage}"
 shift
 services=()
 children=()
+binary=
 kvm=1
 smp=1
 while (($#)); do
@@ -165,15 +170,42 @@ case "$name" in
         expected=(
             "fs: serving home"
             "std: self: pid known, no args, cwd /, cores "
-            "std: echo: args un deux, env PYRITE=oui, cwd /Documents, stdin echoed, stderr apart, exit code 7"
+            "std: echo: args un deux, env PYRITE=oui, cwd /Documents, relative read, stdin echoed, stderr apart, exit code 7"
             "std: cat: 1 MiB through a pipe, same bytes"
             "std: fatal fault: vector 0x000000000000000e at 0x0000000000000010"
             "std: fault: vector 14 at 0x10"
             "std: thread 'main' has overflowed its stack"
             "std: fatal runtime error: stack overflow, aborting"
             "std: overflow: the child aborted"
-            "std: inherited line"
-            "std: inherit: relayed"
+            "std: inherited line, own log: yes"
+            "std: inherit: done"
+            "std: null: nothing written"
+            "std: kill: killed, stdout ends, stdin broken"
+            "std: missing: NotFound"
+            "std: output: "
+            "std: bye"
+            "init: all checks passed"
+        )
+        refused=("std: FAILED" "panicked" "must not be seen" "survived")
+        services=(ardoised)
+        exit_expected=33
+        ;;
+    std-process-relais)
+        program=exemples/processus
+        binary=std-process
+        children=(exemples/enfant)
+        expected=(
+            "fs: serving home"
+            "std: self: pid known, no args, cwd /, cores "
+            "std: echo: args un deux, env PYRITE=oui, cwd /Documents, no files, stdin echoed, stderr apart, exit code 7"
+            "std: cat: 1 MiB through a pipe, same bytes"
+            "std: fatal fault: vector 0x000000000000000e at 0x0000000000000010"
+            "std: fault: vector 14 at 0x10"
+            "std: thread 'main' has overflowed its stack"
+            "std: fatal runtime error: stack overflow, aborting"
+            "std: overflow: the child aborted"
+            "std: inherited line, own log: no"
+            "std: inherit: done"
             "std: null: nothing written"
             "std: kill: killed, stdout ends, stdin broken"
             "std: missing: NotFound"
@@ -207,7 +239,9 @@ esac
 
 scripts/std.sh "$program"
 scripts/basalte.sh --build
-images=(--program "$name=$root/target/exemples/x86_64-unknown-silex/release/$name")
+# Le programme porte le nom du scénario, sauf variante d'un autre.
+binary="${binary:-$name}"
+images=(--program "$binary=$root/target/exemples/x86_64-unknown-silex/release/$binary")
 # Les enfants : dans l'image de démarrage, absents du manifeste ; le
 # programme les lance lui-même par leur nom de paquet.
 for child in "${children[@]}"; do
