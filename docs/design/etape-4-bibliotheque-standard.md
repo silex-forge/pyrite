@@ -279,7 +279,7 @@ Les scénarios QEMU sont démarrés et jugés par `pyrite-banc`
 de Grès (règle « Grès d'abord ») ; seule la composition de l'image reste
 aux commandes de Basalte (`cargo xtask image`, `cargo xtask esp`).
 
-### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.7.0)
+### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.7.1)
 
 Tenu à jour à chaque version. « `Unsupported` » : l'appel rend
 `io::ErrorKind::Unsupported`, sans panique. « panique » : comportement
@@ -296,7 +296,7 @@ journal, puis `abort`, code `EXIT_PANIC`).
 | `std::env::current_dir`, `set_current_dir` | **pris en charge** depuis 0.5.0 : dossier du bloc de lancement (`/` pour un service), gardé par le processus ; `set_current_dir` vérifie auprès du service de fichiers que la cible est un dossier ; les chemins relatifs de `std::fs` partent de lui | — |
 | `std::env::split_paths`, `join_paths`, `temp_dir` | **pris en charge** depuis 0.6.1, sans appel au noyau : listes à la Unix (séparateur `:`, un chemin qui le contient est refusé par `join_paths`) ; `temp_dir` rend `TMPDIR`, sinon `/tmp`, qui peut ne pas exister, comme sous Unix (avant : panique, trouvée par les essais d'intégration de `std`) | — |
 | `std::env::home_dir`, `current_exe` | `None`, `Unsupported` : Silex n'a ni dossier personnel ni chemin d'exécutable | non prévu |
-| `std::time::Instant::now` | **pris en charge** depuis 0.2.1 : horloge monotone du noyau (`clock_now`, aucune capacité), jamais en recul ; depuis 0.6.1, comptée d'une origine placée 2³² s avant le démarrage, pour que `Instant::now() - durée` ne déborde pas dans la première minute de la machine (défaut trouvé par les essais de `std`) ; chaque lecture est un appel au noyau : 0,18 µs avec KVM sans KPTI, 7,9 µs sous émulation avec KPTI sans PCID (horloge lisible sans appel : demande A24) | — |
+| `std::time::Instant::now` | **pris en charge** depuis 0.2.1 : horloge monotone du noyau (`clock_now`, aucune capacité), jamais en recul ; depuis 0.6.1, comptée d'une origine placée 2³² s avant le démarrage, pour que `Instant::now() - durée` ne déborde pas dans la première minute de la machine (défaut trouvé par les essais de `std`) ; jusqu'en 0.7.0, chaque lecture était un appel au noyau (0,18 µs avec KVM sans KPTI, 7,9 µs sous émulation avec KPTI sans PCID) ; depuis 0.7.1, `basalte_sys::clock_monotonic` lit le compteur de cycles et la page de l'horloge de Basalte 0.15.0 (A24), sans appel ni capacité, avec repli sur `clock_now` ; la plus grande valeur rendue est gardée (lue d'abord, écrite seulement quand l'horloge avance) : 40 millions de lectures sur 8 fils en 1,2 s avec KVM et 2,3 s sous émulation | — |
 | `std::time::SystemTime::now` | **pris en charge** depuis 0.2.1 : heure UTC du noyau ; `UNIX_EPOCH` si le chargeur ne l'a pas transmise (jamais de panique) | — |
 | `std::thread::spawn`, `Builder::spawn`, `join`, `scope`, `park`/`unpark`, noms des fils | **pris en charge** depuis 0.4.0 (9.3) : 64 fils vivants au plus (le fil initial en plus ; au-delà `ResourceBusy`), pile de 256 Kio par défaut et de 64 Mio moins le bloc au plus (au-delà `InvalidInput`), payée au quota du processus (refus : `OutOfMemory`) | — |
 | débordement de la pile d'un fil | **pris en charge** depuis 0.5.0 (9.4) : le relais de faute du fil (A19) écrit `thread '<nom>' has overflowed its stack` et `fatal runtime error: stack overflow, aborting`, puis `abort` (code `EXIT_PANIC`) ; une autre faute est écrite au journal (`fatal fault: vector …`), puis refaite : le processus meurt pour faute | — |
@@ -448,8 +448,11 @@ x86_64-unknown-silex. Pour chaque exécutable d'essai, l'exécuteur :
   `PYRITE_SANS_KVM=1`) ;
 - le lanceur lance `test` avec ses arguments, lui transmet journal et
   fichiers, prend sa sortie et son erreur par des tuyaux et les recopie
-  au journal **au débit du noyau** (rafale de 4 Kio puis 2 Kio par
-  seconde : au-delà, le noyau refuse la ligne ; demande A23), puis écrit
+  au journal, au débit que lui accorde le manifeste de l'exécuteur
+  depuis 0.7.1 (`log:rate=8K`, rafale de 16 Kio, Basalte 0.14.0, A23 ;
+  jusqu'en 0.7.0 : 2 Kio par seconde, et le lanceur se cadençait à 1 900
+  octets par seconde ; il se cadence au débit accordé, sans quoi le
+  noyau refuse des lignes), puis écrit
   `pyrite-run: exit <code>` (101 pour une faute ou une mise à mort) ;
 - `pyrite-banc --relais run` rend les lignes du lanceur sur la sortie
   standard et finit avec ce code : Cargo voit l'issue comme sur l'hôte.
@@ -473,7 +476,7 @@ quatre machines QEMU à la fois, avec KVM sur 1 et 4 cœurs et sans KVM.
 | `exemples/essais-std` | 18 | — |
 | `coretests` (essais de `core`, `rust-src` de la chaîne épinglée) | 2 446 | 1 absent (`printf` de la libc) |
 | `alloctests` (essais de `alloc`) | 1 660 | — |
-| `stdtests` (essais d'intégration de `std`, `library/std/tests`) | 457 | 7 absents (`cfg(unix)`), 13 sautés : écriture de fichiers, chemin de l'exécutable, plus de 64 fils, deux essais qui supposent Windows hors Unix, un qui ne connaît pas le verrou futex de Silex, `home_dir`, et `instant_monotonic_concurrent` (depuis 0.6.2 : 40 millions d'appels `clock_now`, plus de 600 s sur la CI, KVM imbriqué avec KPTI sans PCID ; repris à 20 000 lectures par fil dans `essais-std`, demande A24) |
+| `stdtests` (essais d'intégration de `std`, `library/std/tests`) | 458 | 7 absents (`cfg(unix)`), 12 sautés : écriture de fichiers, chemin de l'exécutable, plus de 64 fils, deux essais qui supposent Windows hors Unix, un qui ne connaît pas le verrou futex de Silex, et `home_dir` (`instant_monotonic_concurrent`, sauté en 0.6.2 et 0.7.0 faute d'horloge lisible sans appel au noyau, passe depuis 0.7.1 : A24) |
 | `memchr` 2.8.3 | 142 | — |
 | `hashbrown` 0.17.2 | 114 | 1 absent (allocateur par `mmap`) |
 | `regex` 1.13.2 (essais de la bibliothèque) | 7 | — |

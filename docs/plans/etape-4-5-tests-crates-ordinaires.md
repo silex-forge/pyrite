@@ -37,15 +37,12 @@ et `fnv` ; `Path::is_absolute` corrigé (0012). En 0.6.1 :
   construire `std` elle-même comme crate d'essai à côté de la `std` de la
   cible, ce que seul `x.py` sait faire (étape 5) ; essais de
   documentation non lancés ;
-- la sortie passe par le journal du noyau (2 Kio par seconde, lignes de
-  120 octets au plus) : le lanceur la cadence, un nom d'essai de plus de
-  120 octets serait coupé ; demande A23 à Basalte (débit accordé par le
-  manifeste, ou canal de sortie propre à l'exécuteur) ;
-- `instant_monotonic_concurrent` (essais de `std`) est sauté depuis
-  0.6.2 : 40 millions de lectures de l'horloge, chacune un appel au
-  noyau, dépassaient 600 s sur la CI (KVM imbriqué, KPTI sans PCID) ;
-  même contrôle à 20 000 lectures par fil dans `essais-std` ; demande
-  A24 (horloge lisible sans appel au noyau) ;
+- la sortie passe par le journal du noyau (lignes de 120 octets au plus :
+  un nom d'essai plus long serait coupé) ; depuis 0.7.1, au débit de
+  8 Kio/s accordé par le manifeste (A23, Basalte 0.14.0), le lanceur
+  se cadençant à ce débit (sans cadence, des lignes sont perdues) ;
+- `instant_monotonic_concurrent` (essais de `std`), sauté en 0.6.2 et
+  0.7.0, passe depuis 0.7.1 (horloge lue sans appel au noyau, A24) ;
 - `-smp 8` non essayé ; la durée de la sélection est consignée au
   CHANGELOG.
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1 — 2026-12-16 · « L'heure sans appel au noyau »
+
+Basalte 0.15.0 (`5b49db7`) épinglé : il fournit A24 (0.15.0) et A23 (0.14.0).
+
+- **`Instant::now()` sans appel au noyau** : `silex_rt_std::sys::monotonic_ns` lit `basalte_sys::clock_monotonic` (compteur de cycles et page de l'horloge projetée en lecture seule, repli sur `clock_now`) au lieu de `clock_now`. La garantie de non-recul reste : la plus grande valeur rendue est gardée, lue d'abord et écrite seulement quand l'horloge avance (pas de ligne de cache disputée à chaque lecture).
+- **`instant_monotonic_concurrent` rétabli** (exclusion retirée de `essais/exclusions.txt`) : 40 millions de lectures sur 8 fils en **2,3 s sans KVM** sur un cœur de l'hôte, avec l'exécuteur de la mesure de 0.6.2 (314 s avant), 1,2 s avec KVM (7 s avant) ; `stdtests` passe en entier sans KVM (458 essais).
+- **Journal de l'exécuteur à 8 Kio/s** : le manifeste de `scripts/silex-run.sh` accorde `log:rate=8K+give` au lanceur ; la cadence de 1 900 octets par seconde est retirée, remplacée par celle du débit accordé (7 800 octets par seconde, rafale de 16 Kio). Sans aucune cadence, le noyau refusait des lignes (220 perdues dans les essais de `core`, rouge vu) : le débit de 8 Kio/s ne suffit pas à une rafale de libtest.
+- Exigences amont (A23, A24 fournies), conception (9.2, 9.5), plan 4.5, README à jour.
+
 ## 0.7.0 — 2026-12-16 · « La chaîne de Pyrite »
 
 Jalon 5.1, première version : la vraie chaîne reconstruite par `x.py` sur l'hôte pour `x86_64-unknown-silex`.

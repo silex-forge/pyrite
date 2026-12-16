@@ -8,9 +8,12 @@
 //! - Il lance `test` (le programme essayé, dans l'image de démarrage) avec
 //!   ces arguments, lui transmet son journal et ses fichiers, et prend sa
 //!   sortie et son erreur par des tuyaux.
-//! - Il recopie leurs lignes au journal **au débit du noyau** (une rafale
-//!   de 4 Kio, puis 2 Kio par seconde, chaque ligne coûtant sa longueur
-//!   plus 32 octets) : une ligne refusée pour le débit serait perdue.
+//! - Il recopie leurs lignes au journal **au débit que lui accorde le
+//!   manifeste de l'exécuteur** (`log:rate=8K` depuis Basalte 0.14.0 : une
+//!   rafale de 16 Kio, puis 8 Kio par seconde, chaque ligne coûtant sa
+//!   longueur plus 32 octets) : une ligne refusée pour le débit serait
+//!   perdue, ce que montrent les essais de `core` sans cadence (220
+//!   lignes perdues à 8 Kio/s).
 //! - Enfin `pyrite-run: exit <code>` (ou 101 pour un programme mort d'une
 //!   faute ou tué, après une ligne qui le dit), et il finit avec 0.
 
@@ -30,10 +33,10 @@ static ARGS: [u8; ARGS_BYTES] = [0; ARGS_BYTES];
 /// Quota du programme essayé.
 const CHILD_QUOTA: u64 = 128 << 20;
 
-/// Débit du journal d'un service (Basalte, `LOG_*`), un peu sous la
-/// valeur du noyau pour ne jamais être refusé.
-const BURST: f64 = 4096.0;
-const BYTES_PER_SECOND: f64 = 1900.0;
+/// Débit du journal accordé par le manifeste (`log:rate=8K`), un peu sous
+/// la valeur du noyau pour ne jamais être refusé.
+const BURST: f64 = 16384.0;
+const BYTES_PER_SECOND: f64 = 7800.0;
 const LINE_COST: f64 = 32.0;
 const LINE_MAX: usize = 120;
 

@@ -8,7 +8,7 @@
 # sous le nom `test`. Le lanceur reçoit les arguments dans sa section
 # `.pyrite_args` (écrite ici par `objcopy`), lance `test` avec eux en lui
 # transmettant journal et fichiers (`+give`), recopie sa sortie au journal
-# au débit du noyau et annonce son code. `pyrite-banc --relais run` rend
+# (débit accordé par le manifeste : `log:rate=8K`) et annonce son code. `pyrite-banc --relais run` rend
 # ces lignes sur la sortie standard et finit avec ce code (101 si la
 # machine n'a pas fini comme prévu).
 #
@@ -92,7 +92,7 @@ restart = 5/30s
 [run]
 source = boot:pyrite-lanceur
 after = [fs]
-caps = [endpoint:fs+give, log+give, boot-image]
+caps = [endpoint:fs+give, log:rate=8K+give, boot-image]
 quota = 160M
 priority = service
 restart = never

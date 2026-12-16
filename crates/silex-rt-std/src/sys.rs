@@ -655,25 +655,31 @@ pub fn cycle_counter() -> u64 {
     basalte_sys::cycle_counter()
 }
 
-/// Genre d'horloge de `clock_now` : nanosecondes depuis l'entrée du noyau.
-const CLOCK_MONOTONIC: u64 = 0;
 /// Genre d'horloge de `clock_now` : nanosecondes depuis le 1ᵉʳ janvier
 /// 1970 (UTC), si le chargeur a transmis l'heure au noyau.
 const CLOCK_UTC: u64 = 1;
 
-/// Plus grande lecture de l'horloge monotone rendue jusqu'ici : la valeur
-/// rendue si le noyau refusait une lecture, pour que `Instant` ne recule
-/// jamais.
+/// Plus grande lecture de l'horloge monotone rendue jusqu'ici, pour que
+/// `Instant` ne recule jamais.
 static MONOTONIC: AtomicU64 = AtomicU64::new(0);
 
 /// Nanosecondes de l'horloge monotone (depuis l'entrée du noyau), jamais
-/// en recul. Capacité : aucune (`clock_now(Monotonic)`). Un refus du
-/// noyau, qui n'arrive pas pour ce genre, rend la dernière lecture.
+/// en recul. Capacité : aucune, et d'ordinaire aucun appel au noyau :
+/// `clock_monotonic` lit le compteur de cycles et la page de l'horloge
+/// que Basalte 0.15.0 projette en lecture seule dans chaque processus
+/// (demande A24), la même valeur que `clock_now(Monotonic)` au même
+/// instant ; repli sur cet appel quand la page ne convient pas (pas de
+/// TSC, séquence en cours d'écriture). La plus grande valeur rendue est
+/// gardée : deux fils sur deux cœurs ne voient jamais l'horloge reculer.
 pub fn monotonic_ns() -> u64 {
-    match basalte_sys::clock_now(CLOCK_MONOTONIC) {
-        Ok(now) => MONOTONIC.fetch_max(now, Ordering::Relaxed).max(now),
-        Err(_) => MONOTONIC.load(Ordering::Relaxed),
+    let now = basalte_sys::clock_monotonic();
+    // Une lecture d'abord : l'écriture partagée (et la ligne de cache
+    // disputée entre cœurs) seulement quand l'horloge a avancé.
+    let last = MONOTONIC.load(Ordering::Relaxed);
+    if now <= last {
+        return last;
     }
+    MONOTONIC.fetch_max(now, Ordering::Relaxed).max(now)
 }
 
 /// Nanosecondes depuis le 1ᵉʳ janvier 1970 (UTC), ou `None` si le noyau

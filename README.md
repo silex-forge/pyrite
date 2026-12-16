@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.7.0 — la chaîne de Pyrite, reconstruite par `x.py`.** Un programme Rust
+**État : 0.7.1 — la chaîne de Pyrite, l'heure sans appel au noyau.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -28,7 +28,7 @@ manifeste le permet (`+give`). `cargo test` d'une crate tourne sous
 Silex (`scripts/std.sh <crate> --test`), avec les mêmes issues que sur
 l'hôte, aux écarts écrits près (`essais/exclusions.txt`) : les essais
 de `core` (2 446), d'`alloc` (1 660), les essais d'intégration de `std`
-(457), ceux de `memchr`, `hashbrown`, `regex`, `regex-syntax`,
+(458), ceux de `memchr`, `hashbrown`, `regex`, `regex-syntax`,
 `serde_json`, `smallvec`, `either`, `fnv` et de Pyrite, avec KVM sur 1
 et 4 cœurs et sans KVM, quatre machines QEMU à la fois. Écrire des fichiers, l'espace de noms et
 le réseau ne sont pas encore pris en charge (liste dans la
@@ -146,7 +146,9 @@ et A8, fournies par Basalte 0.11.0
 ([`docs/exigences-amont.md`](docs/exigences-amont.md)), ont ouvert les
 fils et `thread_local!` natif du jalon 4.3 (0.4.0). Basalte 0.12.0 a
 apporté le bloc de lancement, le chargeur `spawn`, le relais de faute
-(A19) et le compte des cœurs (A18) du jalon 4.4 (0.5.0).
+(A19) et le compte des cœurs (A18) du jalon 4.4 (0.5.0). Basalte 0.15.0,
+épinglé depuis 0.7.1, lit l'horloge sans appel au noyau (A24) et
+accorde au lanceur d'essais un journal de 8 Kio/s (A23).
 
 | Jalon | Version | Contenu |
 |---|---|---|
