@@ -1,0 +1,25 @@
+[package]
+name = "silex-rt-std"
+description = "Ce que la bibliothèque standard de Rust prend à Silex : point de départ, journal, tas, sortie ; seule dépendance de std pour la cible x86_64-unknown-silex (no_std)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Dépendance de `std` : `core` vient de l'espace de travail de `library/`
+# (mécanisme `rustc-dep-of-std`, précédents `moto-rt` et `hermit-abi`).
+rustc-dep-of-std = ["dep:core", "basalte-sys/rustc-dep-of-std"]
+
+[dependencies]
+core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
+
+# Les appels au noyau : seulement pour la cible. Sur l'hôte ne restent que
+# les modules de logique pure, essayés et passés sous Miri.
+[target.'cfg(target_os = "silex")'.dependencies]
+basalte-sys = { path = "../../target/basalte-std/user/sys", features = ["alloc", "start"] }
+
+[lints]
+workspace = true

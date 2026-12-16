@@ -1,0 +1,16 @@
+# Scénario `std-hello` : un programme `std` ordinaire (`println!`, `Vec`,
+# `String`), construit pour x86_64-unknown-silex, lancé par `init` comme
+# service sur un noyau livré (sans appel de développement). Sa seule
+# capacité est son journal : `stdout` et `stderr` y vont, signés `std:`.
+# Service `check` : quand il finit avec 0, `init` écrit `init: all checks
+# passed` et le noyau arrête la machine.
+[system]
+reserve = 4M
+
+[std]
+source = boot:std-hello
+caps = [log]
+quota = 4M
+priority = service
+restart = never
+role = check

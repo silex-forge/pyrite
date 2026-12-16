@@ -1,0 +1,54 @@
+diff --git a/std/src/sys/env/mod.rs b/std/src/sys/env/mod.rs
+index 8985651..8fc8849 100644
+--- a/std/src/sys/env/mod.rs
++++ b/std/src/sys/env/mod.rs
+@@ -11,6 +11,7 @@
+     target_os = "uefi",
+     target_os = "wasi",
+     target_os = "xous",
++    target_os = "silex",
+ ))]
+ mod common;
+ 
+@@ -55,6 +56,10 @@ cfg_select! {
+         mod zkvm;
+         pub use zkvm::*;
+     }
++    target_os = "silex" => {
++        mod silex;
++        pub use silex::*;
++    }
+     _ => {
+         mod unsupported;
+         pub use unsupported::*;
+diff --git a/std/src/sys/env/silex.rs b/std/src/sys/env/silex.rs
+new file mode 100644
+index 0000000..acbb071
+--- /dev/null
++++ b/std/src/sys/env/silex.rs
+@@ -0,0 +1,25 @@
++//! Silex : environnement vide, en lecture seule.
++//!
++//! Le bloc de démarrage de Silex, qui porterait l'environnement, n'existe
++//! pas encore (jalon 3.1 de Silex) : `vars()` est vide, `var()` ne trouve
++//! rien, et le modifier rend `Unsupported`. Aucun appel au noyau.
++
++pub use super::common::Env;
++use crate::ffi::{OsStr, OsString};
++use crate::io;
++
++pub fn env() -> Env {
++    Env::new(Vec::new())
++}
++
++pub fn getenv(_: &OsStr) -> Option<OsString> {
++    None
++}
++
++pub unsafe fn setenv(_: &OsStr, _: &OsStr) -> io::Result<()> {
++    Err(io::const_error!(io::ErrorKind::Unsupported, "cannot set env vars on Silex yet"))
++}
++
++pub unsafe fn unsetenv(_: &OsStr) -> io::Result<()> {
++    Err(io::const_error!(io::ErrorKind::Unsupported, "cannot unset env vars on Silex yet"))
++}

@@ -1,5 +1,5 @@
 # Artefacts de construction (à venir)
-/target/
+target/
 /build/
 
 # Éditeurs et système

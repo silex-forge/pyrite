@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Porte de qualité de Pyrite, à passer en entier avant chaque version.
+#
+# 1. format (espace de travail de l'hôte et programmes d'exemple) ;
+# 2. clippy de l'hôte, avertissements refusés ;
+# 3. essais de l'hôte, puis sous Miri (nightly épinglée, seule étape qui
+#    l'emploie) ;
+# 4. clippy de `silex-rt-std` pour la cible (son module `sys`, qui parle au
+#    noyau, ne se compile que là) ;
+# 5. essai de la spécification de la cible (scripts/cible.sh) ;
+# 6. `std` et exemples construits pour la cible ; les exécutables sont
+#    statiques, indépendants de la position, sans symbole indéfini (ni
+#    `libc` ni C), sans `PT_TLS` ni `PT_INTERP` (règles du chargeur de
+#    Basalte) ;
+# 7. scénarios QEMU `std-hello` et `std-panique`, avec KVM (s'il est là)
+#    et sans KVM ;
+# 8. dossiers de construction sous 10 Gio.
+#
+# Usage : scripts/porte.sh
+# Commande lourde : sur une machine partagée, à lancer sous un plafond de
+# mémoire.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+MIRI_NIGHTLY="${PYRITE_MIRI_NIGHTLY:-nightly-2026-12-06}"
+step() { printf '\n== %s\n' "$*"; }
+
+step "format"
+cargo fmt --all --check
+for example in exemples/*/; do
+    cargo fmt --manifest-path "$example/Cargo.toml" --check
+done
+
+# `silex-rt-std` prend `basalte-sys` dans la copie corrigée de Basalte.
+scripts/basalte.sh
+
+step "clippy (hôte)"
+cargo clippy --workspace --all-targets --locked -- -D warnings
+
+step "essais (hôte)"
+cargo test --workspace --locked
+
+step "essais sous Miri ($MIRI_NIGHTLY)"
+cargo "+$MIRI_NIGHTLY" miri test --workspace --locked
+
+step "clippy (cible x86_64-unknown-silex)"
+RUSTC_BOOTSTRAP=1 CARGO_TARGET_DIR="$root/target/clippy-silex" \
+    cargo clippy -p silex-rt-std --no-deps --locked \
+    --target toolchain/x86_64-unknown-silex.json \
+    -Zbuild-std=core,alloc -Zjson-target-spec -- -D warnings
+
+step "cible"
+scripts/cible.sh
+
+step "std et exemples pour la cible"
+for example in exemples/*/; do
+    scripts/std.sh "$example"
+done
+for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique}; do
+    header="$(readelf -hW "$elf")"
+    segments="$(readelf -lW "$elf")"
+    undefined="$(readelf -sW "$elf" | awk '$7 == "UND" && $8 != ""')"
+    grep -q 'DYN (' <<<"$header" || {
+        echo "$elf : pas un exécutable indépendant de la position" >&2
+        exit 1
+    }
+    if grep -qE 'TLS|INTERP' <<<"$segments"; then
+        echo "$elf : segment PT_TLS ou PT_INTERP" >&2
+        exit 1
+    fi
+    if [[ -n "$undefined" ]]; then
+        echo "$elf : symboles indéfinis :" >&2
+        echo "$undefined" >&2
+        exit 1
+    fi
+    if strings "$elf" | grep -q "$HOME"; then
+        echo "$elf : contient un chemin de la machine de construction" >&2
+        exit 1
+    fi
+    echo "$elf : $(stat -c %s "$elf") octets, conforme"
+done
+
+for scenario in std-hello std-panique; do
+    step "scénario $scenario"
+    scripts/scenario.sh "$scenario"
+    scripts/scenario.sh "$scenario" --sans-kvm
+done
+
+step "taille des dossiers de construction"
+used="$(du -sk target | cut -f1)"
+echo "target : $((used / 1024)) Mio"
+((used < 10 * 1024 * 1024)) || {
+    echo "target dépasse 10 Gio" >&2
+    exit 1
+}
+
+printf '\nporte verte\n'

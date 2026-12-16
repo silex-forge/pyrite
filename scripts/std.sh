@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Construit `core`, `alloc` et `std` pour x86_64-unknown-silex, et avec eux
+# un programme d'exemple (par défaut `exemples/hello`).
+#
+# Voie légère du jalon 4.1 (conception de l'étape 4, 9) : `rustc` n'est pas
+# reconstruit. Les sources de `library/` de la chaîne stable épinglée
+# (composant `rust-src`) sont copiées dans target/library, la série
+# toolchain/patches/*.patch y est appliquée dans l'ordre, et Cargo les
+# construit par `-Zbuild-std`. `RUSTC_BOOTSTRAP=1` n'est posé que pour
+# cette commande : la chaîne stable refuse sinon `-Zbuild-std` et une
+# spécification de cible en JSON. La reconstruction complète de `rustc`
+# avec la cible intégrée vient au jalon 5.1.
+#
+# La copie est refaite quand la série, la chaîne ou ce script changent
+# (empreinte dans target/library/.pyrite-empreinte) ; sinon elle est
+# gardée, et Cargo ne reconstruit pas `std`.
+#
+# Usage : scripts/std.sh [dossier d'un programme, défaut exemples/hello]
+# Résultat : target/exemples/x86_64-unknown-silex/release/<programme>
+#
+# Commande lourde : sur une machine partagée, à lancer sous un plafond de
+# mémoire.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+program_dir="${1:-exemples/hello}"
+
+# `std` prend `basalte-sys` dans la copie corrigée de Basalte.
+scripts/basalte.sh
+
+sysroot="$(rustc --print sysroot)"
+source="$sysroot/lib/rustlib/src/rust/library"
+[[ -d "$source/std" ]] || {
+    echo "sources de library/ absentes : composant rust-src de la chaîne épinglée" >&2
+    exit 1
+}
+
+library="$root/target/library"
+stamp="$library/.pyrite-empreinte"
+fingerprint="$(
+    {
+        rustc -vV
+        sha256sum toolchain/patches/*.patch scripts/std.sh
+    } | sha256sum | cut -d' ' -f1
+)"
+if [[ ! -f "$stamp" || "$(cat "$stamp")" != "$fingerprint" ]]; then
+    rm -rf "$library"
+    mkdir -p "$root/target"
+    cp -r "$source" "$library"
+    chmod -R u+w "$library"
+    # Un dépôt local, pour voir d'un coup d'œil ce que la série change.
+    git -C "$library" init -q
+    git -C "$library" add -A
+    git -C "$library" -c user.name=pyrite -c user.email=pyrite@localhost \
+        commit -q -m "library/ de $(rustc -V)"
+    for patch in toolchain/patches/*.patch; do
+        git -C "$library" apply --whitespace=nowarn "$root/$patch" || {
+            echo "le correctif $patch ne s'applique pas" >&2
+            exit 1
+        }
+    done
+    echo "$fingerprint" >"$stamp"
+fi
+
+target_spec="$root/toolchain/x86_64-unknown-silex.json"
+# `__CARGO_TESTS_ONLY_SRC_ROOT` : le dossier `library/` que lit
+# `-Zbuild-std` à la place de celui de la chaîne. Ni `libc` ni C :
+# `memcpy`, `memmove`, `memset`, `memcmp` viennent de `compiler_builtins`
+# (fonctionnalité `mem`).
+#
+# Aucun chemin de la machine de construction dans les binaires (messages
+# de panique) : les sources sont renommées `/library`, `/pyrite`, `/cargo`.
+sep=$'\x1f'
+remap="--remap-path-prefix=$root=/pyrite"
+remap+="$sep--remap-path-prefix=$library=/library"
+remap+="$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+CARGO_ENCODED_RUSTFLAGS="$remap" \
+    RUSTC_BOOTSTRAP=1 \
+    __CARGO_TESTS_ONLY_SRC_ROOT="$library" \
+    CARGO_TARGET_DIR="$root/target/exemples" \
+    cargo build --manifest-path "$program_dir/Cargo.toml" --release \
+    --target "$target_spec" \
+    -Zbuild-std=std,panic_abort -Zbuild-std-features=compiler-builtins-mem \
+    -Zjson-target-spec

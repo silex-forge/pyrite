@@ -1,0 +1,20 @@
+//! Ce que la bibliothèque standard de Rust prend à Silex.
+//!
+//! `std` pour la cible `x86_64-unknown-silex` ne parle au système que par
+//! cette crate (conception de l'étape 4, 3) : ses fichiers
+//! `library/std/src/sys/**/silex.rs` restent minces et appellent
+//! [`sys`]. C'est la crate publiable que recommande la question Q2.
+//!
+//! - [`line`] : découpe de la sortie standard en lignes du journal du
+//!   noyau (logique pure, essayée sur l'hôte et sous Miri) ;
+//! - [`sys`] (cible Silex seulement) : point de départ, journal, tas,
+//!   sortie et aléa, chaque appel au noyau avec la capacité qu'il emploie.
+//!
+//! Aucune fonction n'y panique sur une réponse du noyau : une erreur est
+//! rendue à `std` ou, faute d'appelant, mène à une sortie dite.
+#![cfg_attr(not(test), no_std)]
+
+pub mod line;
+
+#[cfg(target_os = "silex")]
+pub mod sys;

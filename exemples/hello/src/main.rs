@@ -1,0 +1,46 @@
+//! Premier programme `std` pour Silex : une ligne par `println!`, un `Vec`
+//! et une `String` sur le tas, puis une fin propre (code 0).
+//!
+//! Le scénario attend au journal du noyau, signées du nom du service :
+//! `std: hello from std`, puis `std: 1 + 2 + ... + 100 = 5050 (100 values
+//! on the heap)`, puis `std: unsupported: fs thread args env`, puis
+//! `std: bye` (sur `stderr`).
+//!
+//! Ce que la `std` minimale ne prend pas encore en charge rend une erreur
+//! `Unsupported` (ou une liste vide), sans panique : le programme le
+//! vérifie et finit avec 1 sinon.
+
+use std::io::ErrorKind;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    println!("hello from std");
+
+    let values: Vec<u64> = (1..=100).collect();
+    let sum: u64 = values.iter().sum();
+    let mut line = String::from("1 + 2 + ... + 100 = ");
+    line.push_str(&sum.to_string());
+    println!("{line} ({} values on the heap)", values.len());
+
+    // Fichiers et fils : pas encore de service ni de fils (jalons 4.2,
+    // 4.3) ; arguments et environnement : pas encore de bloc de démarrage.
+    let fs = std::fs::read("/config/hello").map_err(|e| e.kind());
+    let thread = std::thread::Builder::new()
+        .spawn(|| ())
+        .map(|_| ())
+        .map_err(|e| e.kind());
+    let args = std::env::args_os().count();
+    let env = std::env::vars_os().count();
+    if fs != Err(ErrorKind::Unsupported)
+        || thread != Err(ErrorKind::Unsupported)
+        || args != 0
+        || env != 0
+    {
+        eprintln!("unexpected: fs {fs:?} thread {thread:?} args {args} env {env}");
+        return ExitCode::FAILURE;
+    }
+    println!("unsupported: fs thread args env");
+
+    eprintln!("bye");
+    ExitCode::SUCCESS
+}

@@ -1,0 +1,16 @@
+# Scénario `std-panique` : un programme `std` qui panique (`panic = abort`),
+# construit pour x86_64-unknown-silex, lancé par `init` comme service sur
+# un noyau livré. Sa seule capacité est son journal : le message de panique
+# y va par `stderr`, signé `std:`. Service `check` : il finit par `abort`
+# (code `EXIT_PANIC`), donc `init` écrit `init: check std failed` et le
+# noyau arrête la machine en échec.
+[system]
+reserve = 4M
+
+[std]
+source = boot:std-panique
+caps = [log]
+quota = 4M
+priority = service
+restart = never
+role = check

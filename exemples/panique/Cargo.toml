@@ -1,0 +1,15 @@
+[package]
+name = "std-panique"
+description = "Programme std pour Silex qui panique : la panique est écrite au journal, puis le processus finit par abort"
+version = "0.2.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Construit pour la cible Silex seulement (scripts/std.sh), hors de
+# l'espace de travail de l'hôte.
+[workspace]
+
+[profile.release]
+panic = "abort"
+overflow-checks = true

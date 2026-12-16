@@ -1,0 +1,53 @@
+diff --git a/std/src/sys/random/mod.rs b/std/src/sys/random/mod.rs
+index 91f72d0..94c2c37 100644
+--- a/std/src/sys/random/mod.rs
++++ b/std/src/sys/random/mod.rs
+@@ -102,6 +102,10 @@ cfg_select! {
+         mod zkvm;
+         pub use zkvm::fill_bytes;
+     }
++    target_os = "silex" => {
++        mod silex;
++        pub use silex::{fill_bytes, hashmap_random_keys};
++    }
+     any(
+         all(target_family = "wasm", target_os = "unknown"),
+         target_os = "xous",
+@@ -122,6 +126,7 @@ cfg_select! {
+     all(target_os = "wasi", not(target_env = "p1")),
+     target_os = "xous",
+     target_os = "vexos",
++    target_os = "silex",
+ )))]
+ pub fn hashmap_random_keys() -> (u64, u64) {
+     let mut buf = [0; 16];
+diff --git a/std/src/sys/random/silex.rs b/std/src/sys/random/silex.rs
+new file mode 100644
+index 0000000..56d3695
+--- /dev/null
++++ b/std/src/sys/random/silex.rs
+@@ -0,0 +1,24 @@
++//! Silex : aléa par `rdrand` (aucun appel au noyau, aucune capacité).
++//!
++//! `fill_bytes` (source d'aléa de `std::random`) exige `rdrand` : sans lui,
++//! le processus finit par `abort`, jamais avec des octets prévisibles. Les
++//! clés de `HashMap` se contentent du compteur de cycles en repli : elles
++//! ne protègent que contre les collisions provoquées, pas un secret.
++
++pub fn fill_bytes(bytes: &mut [u8]) {
++    for chunk in bytes.chunks_mut(8) {
++        let Some(word) = silex_rt_std::sys::hardware_random() else {
++            rtabort!("no hardware random source (rdrand)");
++        };
++        let word = word.to_ne_bytes();
++        let len = chunk.len();
++        chunk.copy_from_slice(&word[..len]);
++    }
++}
++
++pub fn hashmap_random_keys() -> (u64, u64) {
++    let word = || {
++        silex_rt_std::sys::hardware_random().unwrap_or_else(silex_rt_std::sys::cycle_counter)
++    };
++    (word(), word())
++}

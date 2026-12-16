@@ -9,10 +9,35 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.1.1 — conception et plans, aucun code.** Ce dépôt contient la
-conception, l'étude de faisabilité sourcée et les plans de jalons, pour
-que le travail démarre sans temps mort. Rien n'est encore construit, rien
-ne tourne ; aucune des cibles chiffrées ci-dessous n'est mesurée.
+**État : 0.2.0 — cible `x86_64-unknown-silex` et `std` minimale.** Un
+programme Rust ordinaire (`println!`, `Vec`, `String`) se construit sur
+l'hôte pour Silex et tourne sous QEMU dans une image de Basalte, avec et
+sans KVM. Cette `std` est minimale : sortie standard vers le journal du
+noyau, tas, fin et `abort` ; fichiers, fils, temps, processus et réseau
+ne sont pas encore pris en charge (liste dans la
+[conception](docs/design/etape-4-bibliotheque-standard.md), 9.2).
+`rustc` lui-même n'est pas encore reconstruit (voie légère, jalon 5.1).
+
+## Construire et essayer
+
+Prérequis : la chaîne Rust épinglée (`rust-toolchain.toml`, avec
+`rust-src`), la *nightly* de Miri (`nightly-2026-12-06`, composant
+`miri`), `qemu-system-x86_64`, OVMF, `readelf`, et les dépôts frères
+`basalte` et `galet` à côté de celui-ci (sinon leurs dépôts publics).
+
+| Commande | Effet |
+|---|---|
+| `scripts/basalte.sh [--build]` | copies de Basalte à la révision de `basalte.rev` sous `target/` ; avec `--build`, son chargeur et ses outils |
+| `scripts/std.sh [exemples/<programme>]` | `core`, `alloc`, `std` corrigées (`toolchain/patches/`) et le programme, pour la cible |
+| `scripts/cible.sh` | compare la spécification de la cible lue par `rustc` au fichier attendu |
+| `scripts/scenario.sh std-hello\|std-panique [--sans-kvm]` | image de Basalte avec le programme, démarrée sous QEMU, journal vérifié |
+| `scripts/porte.sh` | porte de qualité complète (format, clippy, essais, Miri, cible, scénarios avec et sans KVM) |
+
+Organisation : `toolchain/` (spécification de la cible, série de
+correctifs de `library/`, correctif provisoire de Basalte), `crates/silex-rt-std`
+(ce que `std` prend à Silex : départ, journal, tas, sortie), `exemples/`
+(programmes pour la cible), `essais/` (manifestes d'`init` des
+scénarios), `scripts/`.
 
 ## Place dans Silex
 
@@ -66,12 +91,13 @@ refuse toute instruction touchant un registre XMM.
 ## Feuille de route
 
 Les versions de Pyrite suivent les jalons : 0.1.0 est la conception, le
-jalon 4.N livre 0.(1+N).0, le jalon 5.N livre 0.(6+N).0. Aucun n'est
-commencé.
+jalon 4.N livre 0.(1+N).0, le jalon 5.N livre 0.(6+N).0. Le jalon 4.1 est livré en voie légère
+(0.2.0) : sans fils ni `thread_local!` natif, en attente des exigences
+amont A3 et A8 ([`docs/exigences-amont.md`](docs/exigences-amont.md)).
 
 | Jalon | Version | Contenu |
 |---|---|---|
-| [4.1](docs/plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | cible `x86_64-unknown-silex`, chaîne reconstruite, `std` minimale |
+| [4.1](docs/plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | cible `x86_64-unknown-silex`, `std` minimale (livré, voie légère) |
 | [4.2](docs/plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | fichiers, environnement, temps |
 | [4.3](docs/plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | fils, synchronisation, déroulement, aléa |
 | [4.4](docs/plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | processus, tuyaux, `std::os::silex` |

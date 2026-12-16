@@ -1,7 +1,8 @@
 # Pyrite — étape 4 de Silex : la bibliothèque standard de Rust sur Silex (architecture)
 
 Date : 2026-12-07 · Statut : approuvé le 2026-12-08 ; **mis à jour le
-2026-12-09** (décisions de stratégie de l'étape 5) · Conception
+2026-12-09** (décisions de stratégie de l'étape 5) ; **le 2026-12-16**
+(voie légère du jalon 4.1, 9.1 ; ce qui n'est pas pris en charge, 9.2) · Conception
 d'ensemble, index et décisions transversales : dépôt Silex,
 `docs/design/2026-12-07-silex-os-design.md` et `docs/design/README.md` ·
 Étapes précédentes : conceptions des étapes 2 et 3 (dépôt Silex,
@@ -235,6 +236,77 @@ devient prioritaire ; si la reconstruction est trop lente pour
 la vérification locale (`cargo xtask check`), la chaîne d'outils construite est mise en cache
 par empreinte de la série de correctifs.
 
+### 9.1 Voie légère du jalon 4.1 (décidé le 2026-12-16)
+
+Le disque de la machine de développement (≈ 27 Gio libres) ne laisse pas
+la place d'une construction de `rustc` par `x.py` (« 30GB+ », guide de
+`rustc`). Le jalon 4.1 prend donc une voie intermédiaire entre A et B :
+
+- **pas de reconstruction de `rustc`** : le compilateur est celui de la
+  chaîne stable épinglée (1.96.0), tel que distribué ;
+- **`core`, `alloc` et `std` reconstruites** depuis une copie de
+  `library/` (composant `rust-src` de cette même chaîne) sous la série de
+  correctifs versionnée `toolchain/patches/` (`scripts/std.sh`) ;
+- la cible est décrite en JSON (`toolchain/x86_64-unknown-silex.json`),
+  et `scripts/cible.sh` compare ce que `rustc` en lit
+  (`--print target-spec-json`) au fichier attendu ;
+- **`RUSTC_BOOTSTRAP=1` posé pour ces seules commandes** (`-Zbuild-std`,
+  spécification JSON, `--print target-spec-json`, clippy pour la cible),
+  jamais dans l'environnement ni pour le code de l'hôte. Raison : c'est
+  la seule façon de construire `std` pour une cible inconnue sans
+  reconstruire `rustc` ; le compilateur reste celui de la stable, mêmes
+  sources que la route B, seul le contrôle des options instables est
+  levé. Ni `libc` ni C : `memcpy` et ses voisines viennent de
+  `compiler_builtins` (fonctionnalité `mem`) ;
+- les dossiers de construction restent sous 10 Gio (mesuré par la porte,
+  ≈ 1 Gio en 0.2.0).
+
+La route B (cible intégrée à `rustc_target`, chaîne liée par `rustup
+toolchain link`) vient au **jalon 5.1**, qui reconstruit `rustc` de toute
+façon ; la série de `library/` s'y reporte telle quelle.
+
+Ce que la `std` de 0.2.0 prend à Silex passe par une seule crate,
+`silex-rt-std` (Q1, Q2) : chaque fonction y dit la capacité qu'elle
+emploie, aucune ne panique sur une réponse du noyau ; sa logique pure
+(découpe des lignes du journal) est essayée sur l'hôte et sous Miri.
+Elle prend les appels au noyau dans `basalte-sys`, rendu dépendance
+possible de `std` par un correctif provisoire
+(`toolchain/amont/basalte-0001-rustc-dep-of-std.patch`, exigence A8),
+appliqué à une copie de Basalte seulement.
+
+### 9.2 Ce que la `std` de 0.2.0 ne prend pas en charge
+
+Tenu à jour à chaque version. « `Unsupported` » : l'appel rend
+`io::ErrorKind::Unsupported`, sans panique. « panique » : comportement
+générique de `std` pour une plateforme sans cette fonction (message au
+journal, puis `abort`, code `EXIT_PANIC`).
+
+| API | Comportement en 0.2.0 | Jalon prévu |
+|---|---|---|
+| `std::fs` (tout) | `Unsupported` | 4.2 |
+| `std::env::args` | vide (pas de bloc de démarrage de Silex, jalon 3.1) | 4.1 (tâche 6) après 3.1 |
+| `std::env::vars`, `var` | vides ; `set_var`, `remove_var` → `Unsupported` | 4.2 |
+| `std::env::current_dir`, `home_dir`, `temp_dir` | `Unsupported` ou `None` | 4.2 |
+| `std::time::Instant::now`, `SystemTime::now` | panique | 4.2 |
+| `std::thread::spawn`, `Builder::spawn` | `Unsupported` (`spawn` panique, `Builder::spawn` rend l'erreur) | 4.3 (exige A3) |
+| `std::thread::sleep` | panique | 4.2 |
+| `thread_local!` | variante statique d'un seul fil (comme UEFI), sans `PT_TLS` | 4.3 (exige A3) |
+| `Mutex`, `RwLock`, `Condvar`, `Once` | variantes d'un seul fil | 4.3 |
+| `std::process::Command` | `Unsupported` ; `process::id` panique | 4.4 |
+| `std::net` | `Unsupported` | étape 7 |
+| `std::io::stdin` | vide (lit 0 octet) | 4.4 (tuyaux) |
+| `std::random`, clés de `HashMap` | `rdrand` ; sans lui, `abort` pour `random`, compteur de cycles pour les clés de `HashMap` | 4.3 |
+| `panic = unwind`, `catch_unwind` | non : `panic = abort` seulement | 4.3 |
+| `std::backtrace` | non capturée | hors étape 4 |
+
+Pris en charge : `println!`, `eprintln!` (au journal du noyau, une ligne
+par appel, coupée à 120 octets, signée du nom du service ; perdue sans
+erreur si le processus n'a pas de capacité `log`), allocation (`Vec`,
+`String`, `Box`… sur un tas de 1 Gio d'adresses pris par tranches de
+2 Mio ; un refus du noyau mène à `handle_alloc_error`, donc à `abort`),
+`process::exit`, `abort`, retour de `main` (code de sortie), panique
+(message au journal, puis `abort`).
+
 ## 10. Cibles mesurables
 
 | Mesure | Cible |
@@ -255,7 +327,7 @@ communes : [`etape-4-0-regles-communes.md`](../plans/etape-4-0-regles-communes.m
 
 | Jalon | Version | Contenu | Preuve (scénario QEMU automatique) |
 |---|---|---|---|
-| [4.1](../plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | Série de correctifs, cible, construction B dans `cargo xtask check` ; `std` minimale (allocation, `stdout`, `args`, `exit`, `panic = abort` provisoire) ; N17, N18 | scénario `std-hello` : `std: hello from std` sur la ligne `console:`, code de sortie 0 ; `std-tls` : 4 fils, chacun lit sa propre valeur `thread_local!` |
+| [4.1](../plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | Série de correctifs, cible, construction ~~B~~ par la voie légère (9.1) ; `std` minimale (allocation, `stdout`, `exit`, `abort`, `panic = abort` provisoire) ; fils et `thread_local!` natif reportés (A3) | scénario `std-hello` : `std: hello from std` au journal du noyau, code de sortie 0 (livré) ; `std-panique` : message de panique puis `abort` (livré) ; `std-tls` : reporté, exige A3 |
 | [4.2](../plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | `fs`, `env`, temps ; espace de noms, dossier courant, environnement dans le bloc de démarrage | scénario `std-fs` : écrire, lire, renommer, lister, supprimer sous `/data` ; `metadata().modified()` à moins de 1 s de `SystemTime::now()` ; `File::open("/system/…")` sans préfixe → `NotFound` ; `..` au-delà de `/data` → `NotFound` ; résultat vérifié hors ligne par `xtask disk ls` |
 | [4.3](../plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | Fils, synchronisation, `park`, déroulement (`panic = unwind`), aléa | scénario `std-sync` : 8 fils, canal, `Mutex`, `Condvar`, `RwLock` : somme attendue ; `catch_unwind` d'une panique → `std: caught`; deux lancements → graines de `HashMap` différentes |
 | [4.4](../plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | `process`, tuyaux, `std::os::silex` | scénario `std-process` : un parent lance un enfant avec arguments, environnement et sortie en tuyau, lit `bonjour 42`, code de sortie 3 ; l'enfant liste son espace de noms → exactement `/config /cache /data` ; avec `namespace("/src", …)` → `/src` en plus |

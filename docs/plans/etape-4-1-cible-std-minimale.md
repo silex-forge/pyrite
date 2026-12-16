@@ -2,6 +2,22 @@
 
 Plan du jalon 4.1 · Règles communes : [etape-4-0-regles-communes.md](etape-4-0-regles-communes.md)
 
+**Livré en 0.2.0 (2026-12-16), par la voie légère** (conception d'É4,
+9.1) : cible en JSON et essai de sa lecture par `rustc`
+(`scripts/cible.sh`), série `toolchain/patches/` sur `library/` de 1.96.0
+construite par `-Zbuild-std` (`scripts/std.sh`, sans `xtask toolchain` ni
+cache de `rustc`, puisque `rustc` n'est pas reconstruit), `sys/pal/silex`
+(`_start` → départ → `main` → `exit`, `abort`), tas, `stdout`/`stderr`
+vers le journal, environnement vide, aléa par `rdrand`. Scénarios
+`std-hello` et `std-panique` sous QEMU, avec et sans KVM
+(`scripts/scenario.sh`). **Non livré**, faute de prérequis amont :
+`std-tls` et les tâches 4 et 5 (A3, `PT_TLS`, dépôt Basalte), tâche 6
+(bloc de démarrage et `silex-spawn`, jalon 3.1 de Silex), `std-alloc`
+sur 4 fils (fils). Les crates de `rt` en `rustc-dep-of-std` (A8) sont
+contournées par un correctif appliqué à une copie de Basalte. Mesures
+(tâche 7) : `std-hello` fait 145 Kio non dépouillé (148 064 octets, mesuré par la porte) (cible < 400 Kio) ;
+temps lancement → `main` non mesuré.
+
 **Prouve** : la route B d'É4 (9) fonctionne de bout en bout ; un `fn main`
 avec `println!` et `thread_local!` tourne sur Silex ; la série de
 correctifs est mesurable et mise en cache.

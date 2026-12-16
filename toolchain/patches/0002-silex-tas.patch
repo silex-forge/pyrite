@@ -1,0 +1,41 @@
+diff --git a/std/src/sys/alloc/mod.rs b/std/src/sys/alloc/mod.rs
+index f2f1d1c..f2f13f2 100644
+--- a/std/src/sys/alloc/mod.rs
++++ b/std/src/sys/alloc/mod.rs
+@@ -86,6 +86,9 @@ cfg_select! {
+     target_os = "motor" => {
+         mod motor;
+     }
++    target_os = "silex" => {
++        mod silex;
++    }
+     all(target_vendor = "fortanix", target_env = "sgx") => {
+         mod sgx;
+     }
+diff --git a/std/src/sys/alloc/silex.rs b/std/src/sys/alloc/silex.rs
+new file mode 100644
+index 0000000..c1d2028
+--- /dev/null
++++ b/std/src/sys/alloc/silex.rs
+@@ -0,0 +1,21 @@
++//! Silex : le tas de `silex_rt_std::sys` (`memory_create` au compte du
++//! processus, `memory_map` par la poignée du processus lui-même). Un refus
++//! du noyau rend un pointeur nul : `handle_alloc_error` décide ensuite.
++
++use crate::alloc::{GlobalAlloc, Layout, System};
++
++#[stable(feature = "alloc_system_type", since = "1.28.0")]
++unsafe impl GlobalAlloc for System {
++    #[inline]
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        // SAFETY: contrat de `GlobalAlloc::alloc`, transmis tel quel.
++        unsafe { silex_rt_std::sys::alloc(layout) }
++    }
++
++    #[inline]
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        // SAFETY: contrat de `GlobalAlloc::dealloc`, transmis tel quel :
++        // `ptr` vient de `alloc` avec ce `layout`.
++        unsafe { silex_rt_std::sys::dealloc(ptr, layout) }
++    }
++}

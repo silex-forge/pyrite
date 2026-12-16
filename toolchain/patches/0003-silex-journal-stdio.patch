@@ -1,0 +1,103 @@
+diff --git a/std/src/sys/stdio/mod.rs b/std/src/sys/stdio/mod.rs
+index 86d0f3f..6bd9020 100644
+--- a/std/src/sys/stdio/mod.rs
++++ b/std/src/sys/stdio/mod.rs
+@@ -17,6 +17,10 @@ cfg_select! {
+         mod motor;
+         pub use motor::*;
+     }
++    target_os = "silex" => {
++        mod silex;
++        pub use silex::*;
++    }
+     target_os = "solid_asp3" => {
+         mod solid;
+         pub use solid::*;
+diff --git a/std/src/sys/stdio/silex.rs b/std/src/sys/stdio/silex.rs
+new file mode 100644
+index 0000000..d810b2f
+--- /dev/null
++++ b/std/src/sys/stdio/silex.rs
+@@ -0,0 +1,82 @@
++//! Silex : `stdout` et `stderr` vont au journal du noyau par la capacité
++//! `log` du processus (`silex_rt_std::sys::write_log`), une ligne par
++//! appel ; `stdin` est vide.
++//!
++//! Sans capacité `log`, la sortie est perdue sans erreur, comme une sortie
++//! fermée ailleurs : un programme ne meurt pas de ne pas être lu. Une ligne
++//! refusée pour le débit est perdue et comptée par le noyau.
++
++use crate::io::{self, BorrowedCursor};
++
++pub struct Stdin;
++pub struct Stdout;
++pub struct Stderr;
++
++impl Stdin {
++    pub const fn new() -> Stdin {
++        Stdin
++    }
++}
++
++impl io::Read for Stdin {
++    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
++        Ok(0)
++    }
++
++    fn read_buf(&mut self, _cursor: BorrowedCursor<'_>) -> io::Result<()> {
++        Ok(())
++    }
++}
++
++/// Écrit au journal ; rend le nombre d'octets couverts.
++fn write_log(buf: &[u8]) -> io::Result<usize> {
++    match silex_rt_std::sys::write_log(buf) {
++        Ok(written) => Ok(written),
++        Err(silex_rt_std::sys::LogError::NoLog) => Ok(buf.len()),
++        Err(silex_rt_std::sys::LogError::Kernel(_)) => {
++            Err(io::const_error!(io::ErrorKind::Other, "the kernel log refused a line"))
++        }
++    }
++}
++
++impl Stdout {
++    pub const fn new() -> Stdout {
++        Stdout
++    }
++}
++
++impl io::Write for Stdout {
++    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        write_log(buf)
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
++
++impl Stderr {
++    pub const fn new() -> Stderr {
++        Stderr
++    }
++}
++
++impl io::Write for Stderr {
++    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        write_log(buf)
++    }
++
++    fn flush(&mut self) -> io::Result<()> {
++        Ok(())
++    }
++}
++
++pub const STDIN_BUF_SIZE: usize = 0;
++
++pub fn is_ebadf(_err: &io::Error) -> bool {
++    false
++}
++
++pub fn panic_output() -> Option<impl io::Write> {
++    Some(Stderr::new())
++}

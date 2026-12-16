@@ -2,8 +2,22 @@ Pyrite
 Copyright (c) les auteurs de Pyrite — MIT OR Apache-2.0
 (voir LICENSE-MIT et LICENSE-APACHE)
 
-Pyrite est la chaîne de compilation du système Silex. Ce dépôt ne
-contient à ce jour que de la documentation (conception, étude, plans) ;
-il ne contient aucune ressource tierce. Les projets tiers cités (Rust,
-rustc_codegen_cranelift, wild, Motor OS…) le sont par référence, sans
-copie de leur code.
+Pyrite est la chaîne de compilation du système Silex.
+
+La série de correctifs `toolchain/patches/*.patch` modifie la bibliothèque
+standard de Rust (`library/` du projet Rust, version 1.96.0) et en
+reproduit des extraits pour les situer. Ces extraits et les fichiers
+qu'ils ajoutent à `library/` sont sous la licence de Rust, MIT OR
+Apache-2.0, au choix :
+  Copyright (c) The Rust Project Developers
+  https://github.com/rust-lang/rust (COPYRIGHT, LICENSE-MIT, LICENSE-APACHE)
+Les sources de `library/` elles-mêmes ne sont pas dans ce dépôt : elles
+viennent du composant `rust-src` de la chaîne épinglée, au moment de la
+construction (scripts/std.sh).
+
+`toolchain/amont/basalte-0001-rustc-dep-of-std.patch` modifie le dépôt
+Basalte (MIT OR Apache-2.0, les auteurs de Silex), appliqué sur une copie
+seulement, jamais sur le dépôt.
+
+Les autres projets tiers cités (rustc_codegen_cranelift, wild, Motor
+OS…) le sont par référence, sans copie de leur code.

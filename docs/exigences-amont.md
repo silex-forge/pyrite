@@ -15,6 +15,33 @@ Classement : **bloquant** (le jalon aval ne peut pas être prouvé sans),
 **à préciser** (une phrase de conception suffit). Le « jalon où
 l'ajouter » est le plus tôt possible sans défaire un jalon livré.
 
+## État au 2026-12-16 (Pyrite 0.2.0, Basalte `ceb59d2`, v0.10.1)
+
+Le dépôt Silex a été découpé : le noyau, ses crates de `rt`
+(`basalte-abi`, `basalte-sys`…) et le chargeur d'exécutables
+(`basalte-elf`) sont dans **Basalte** ; `silex-spawn` n'existe dans aucun
+dépôt.
+
+| N° | État | Dépôt | Contournement en 0.2.0 |
+|---|---|---|---|
+| A3 | **manque** : `basalte-elf::pie` refuse `PT_TLS` (`ElfError::ThreadLocal`) ; existent déjà `thread_set_tls` (`FS_BASE` par fil) et les futex | Basalte | `std` sans `#[thread_local]` (variante d'un seul fil) ; aucun fil ; `std-tls` reporté |
+| A8 | **manque** : `basalte-abi`, `basalte-arch`, `basalte-heap`, `basalte-manifest`, `basalte-sys` sans fonctionnalité `rustc-dep-of-std` ; `basalte-sys` définit `_start` et `#[panic_handler]` sans option pour s'en passer | Basalte | correctif `toolchain/amont/basalte-0001-rustc-dep-of-std.patch`, appliqué à une copie (`target/basalte-std`) ; à retirer dès que Basalte le publie |
+| Bloc de démarrage | **en partie** : le bloc de départ d'un service (`basalte-manifest::start`) donne ses capacités et leurs poignées ; manquent arguments, environnement, espace de noms, graine (jalon 3.1 de Silex, `silex-spawn`) | Basalte, Silex | un programme `std` est un service lancé par `init` ; `args()` et `vars()` vides |
+
+Demandes précises :
+
+- **A3 (Basalte)** : accepter `PT_TLS` dans `basalte-elf::pie` (taille,
+  alignement ≤ 4 Kio, `.tdata` dans un segment chargé, `p_memsz ≥
+  p_filesz`) et préparer le bloc TLS du fil initial au chargement
+  (variante II d'x86-64 : `fs:0` pointe sur lui-même) ; essais de l'hôte
+  et Miri sur des ELF fabriqués.
+- **A8 (Basalte)** : fonctionnalité `rustc-dep-of-std` sur les cinq
+  crates ci-dessus (`core = { package = "rustc-std-workspace-core",
+  optional = true }`), et, sous elle, ni `_start` ni `#[panic_handler]`
+  dans `basalte-sys` ; vérifiée par la porte de Basalte (construction
+  avec `-Zbuild-std=core` sous cette fonctionnalité). Le correctif
+  provisoire de Pyrite en est une mise en œuvre complète.
+
 ## Les cinq plus importantes
 
 | N° | Exigence | Constat | Jalon où l'ajouter | Aval | Gravité |

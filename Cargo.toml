@@ -1,0 +1,39 @@
+# Pyrite : la chaîne de compilation Rust de Silex.
+#
+# Cet espace de travail ne contient que ce qui se construit et s'essaie sur
+# l'hôte avec la chaîne stable épinglée. La bibliothèque standard de la
+# cible (`library/` corrigée) et les programmes d'exemple se construisent
+# à part, par `scripts/std.sh` (voir docs/design/etape-4-bibliotheque-standard.md, 9).
+[workspace]
+resolver = "3"
+members = ["crates/silex-rt-std"]
+# Les copies de Basalte (scripts/basalte.sh) ont leur propre espace de
+# travail et leurs propres règles.
+exclude = ["target"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/silex-forge/pyrite"
+rust-version = "1.96"
+publish = false
+
+[workspace.lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+# `target_os = "silex"` : la cible de Pyrite, inconnue de la chaîne stable.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("silex"))'] }
+
+# Le code de la couche de `std` ne panique pas sur une réponse du noyau, ne
+# déborde pas et n'indexe pas sans vérifier.
+[workspace.lints.clippy]
+arithmetic_side_effects = "deny"
+indexing_slicing = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+undocumented_unsafe_blocks = "deny"
