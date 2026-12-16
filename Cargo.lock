@@ -11,28 +11,36 @@ dependencies = [
 
 [[package]]
 name = "basalte-abi"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "rustc-std-workspace-core",
 ]
 
 [[package]]
 name = "basalte-arch"
-version = "0.11.0"
+version = "0.12.0"
+dependencies = [
+ "rustc-std-workspace-core",
+]
+
+[[package]]
+name = "basalte-bootimg"
+version = "0.12.0"
 dependencies = [
  "rustc-std-workspace-core",
 ]
 
 [[package]]
 name = "basalte-elf"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "basalte-arch",
+ "rustc-std-workspace-core",
 ]
 
 [[package]]
 name = "basalte-heap"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "basalte-arch",
  "rustc-std-workspace-core",
@@ -40,18 +48,28 @@ dependencies = [
 
 [[package]]
 name = "basalte-manifest"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "rustc-std-workspace-core",
 ]
 
 [[package]]
 name = "basalte-sys"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "basalte-abi",
+ "basalte-elf",
  "basalte-heap",
  "basalte-manifest",
+ "basalte-uspace",
+ "rustc-std-workspace-core",
+]
+
+[[package]]
+name = "basalte-uspace"
+version = "0.12.0"
+dependencies = [
+ "basalte-abi",
  "rustc-std-workspace-core",
 ]
 
@@ -86,7 +104,7 @@ source = "git+https://github.com/silex-forge/gres?tag=v0.4.1#a01418032cce52f65f5
 
 [[package]]
 name = "pyrite-banc"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "gres-banc",
 ]
@@ -99,10 +117,11 @@ checksum = "aa9c45b374136f52f2d6311062c7146bff20fec063c3f5d46a410bd937746955"
 
 [[package]]
 name = "silex-rt-std"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ardoise-proto",
  "basalte-abi",
+ "basalte-bootimg",
  "basalte-elf",
  "basalte-sys",
  "rustc-std-workspace-core",

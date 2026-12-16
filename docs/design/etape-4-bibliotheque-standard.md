@@ -279,7 +279,7 @@ Les scénarios QEMU sont démarrés et jugés par `pyrite-banc`
 de Grès (règle « Grès d'abord ») ; seule la composition de l'image reste
 aux commandes de Basalte (`cargo xtask image`, `cargo xtask esp`).
 
-### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.4.0)
+### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.5.0)
 
 Tenu à jour à chaque version. « `Unsupported` » : l'appel rend
 `io::ErrorKind::Unsupported`, sans panique. « panique » : comportement
@@ -291,22 +291,24 @@ journal, puis `abort`, code `EXIT_PANIC`).
 | `std::fs` en lecture | **pris en charge** depuis 0.3.0, sur le service de fichiers d'Ardoise que le manifeste donne au processus (première capacité `endpoint:`, protocole `SFS1`) : `File::open` en lecture, `read`, `seek`, `metadata` (genre, taille, `modified` à l'horloge du service), `read_dir`, `exists`, `canonicalize` ; la racine `/` et le dossier courant sont le sous-arbre donné par le service, `..` au-delà → `NotFound` ; 16 objets ouverts à la fois au plus (borne du service) ; sans service : `Unsupported` | — |
 | `std::fs` en écriture : `File::create`, `OpenOptions` avec `write`/`append`/`create`/`truncate`, `write`, `set_len`, `create_dir`, `remove_*`, `rename`, `copy`, droits, dates | `Unsupported` (la `std` ne fait que lire) | 4.2 suite (le service l'accorde ; renommage qui remplace : A5) |
 | `std::fs` : `read_link`, `symlink`, `hard_link`, `accessed`, `created`, verrous, `File::try_clone` | `Unsupported` | non prévu |
-| `std::env::args` | vide (le bloc de démarrage de Silex qui les porterait n'existe pas : jalon 3.1 de Silex) | quand le bloc de démarrage les portera |
-| `std::env::vars`, `var` | vides ; `set_var`, `remove_var` → `Unsupported` (même raison) | idem |
-| `std::env::current_dir`, `home_dir`, `temp_dir` | `Unsupported` ou `None` ; le dossier courant de `std::fs` est la racine `/` | idem |
+| `std::env::args` | **pris en charge** depuis 0.5.0 : bloc de lancement de Basalte 0.12.0 (le premier : le nom du programme) ; vide pour un service lancé par `init` | — |
+| `std::env::vars`, `var`, `set_var`, `remove_var` | **pris en charge** depuis 0.5.0 : l'environnement du bloc de lancement, copié dans une table du processus que `set_var` et `remove_var` modifient (vide pour un service) | — |
+| `std::env::current_dir`, `set_current_dir` | **pris en charge** depuis 0.5.0 : dossier du bloc de lancement (`/` pour un service), gardé par le processus ; `set_current_dir` vérifie auprès du service de fichiers que la cible est un dossier ; les chemins relatifs de `std::fs` partent de lui | — |
+| `std::env::home_dir`, `temp_dir`, `current_exe`, `split_paths`, `join_paths` | `None`, `Unsupported`, ou panique (`split_paths`, générique) : Silex n'a ni `PATH`, ni dossier personnel, ni dossier temporaire | non prévu |
 | `std::time::Instant::now` | **pris en charge** depuis 0.2.1 : horloge monotone du noyau (`clock_now`, aucune capacité), jamais en recul | — |
 | `std::time::SystemTime::now` | **pris en charge** depuis 0.2.1 : heure UTC du noyau ; `UNIX_EPOCH` si le chargeur ne l'a pas transmise (jamais de panique) | — |
 | `std::thread::spawn`, `Builder::spawn`, `join`, `scope`, `park`/`unpark`, noms des fils | **pris en charge** depuis 0.4.0 (9.3) : 64 fils vivants au plus (le fil initial en plus ; au-delà `ResourceBusy`), pile de 256 Kio par défaut et de 64 Mio moins le bloc au plus (au-delà `InvalidInput`), payée au quota du processus (refus : `OutOfMemory`) | — |
-| débordement de la pile d'un fil | faute sur la page de garde : le noyau termine le processus (cause `Fault`) ; pas de ligne `has overflowed its stack` (un processus n'apprend pas sa propre faute : A19) | quand Basalte le permettra |
-| `std::thread::available_parallelism` | `Err` (aucun appel ne donne le nombre de cœurs à un processus sans capacité : A18) | quand Basalte le permettra |
+| débordement de la pile d'un fil | **pris en charge** depuis 0.5.0 (9.4) : le relais de faute du fil (A19) écrit `thread '<nom>' has overflowed its stack` et `fatal runtime error: stack overflow, aborting`, puis `abort` (code `EXIT_PANIC`) ; une autre faute est écrite au journal (`fatal fault: vector …`), puis refaite : le processus meurt pour faute | — |
+| `std::thread::available_parallelism` | **pris en charge** depuis 0.5.0 : `system_info` (A18, aucune capacité) ; Basalte 0.12.0 compte 1 cœur pour les fils | — |
 | `std::thread::current().id()` | **pris en charge** (compteur de `std`) ; `current_os_id` : `None` (les poignées de fils ne sont pas des numéros) | — |
 | `std::thread::sleep`, `yield_now` | **pris en charge** depuis 0.2.1 : `futex_wait` avec échéance sur un mot du processus (aucune capacité), réveil au battement de la minuterie ; `thread_yield` | — |
 | `thread_local!`, `#[thread_local]` | **pris en charge** depuis 0.4.0 : variables locales natives (`PT_TLS`, modèle `local-exec`), bloc du fil initial posé par le chargeur de Basalte, celui des autres par `std` ; destructeurs à la fin de chaque fil créé, pas à la fin du fil initial (comme Hermit) | — |
 | `Mutex`, `RwLock`, `Condvar`, `Once`, `OnceLock`, `Barrier`, canaux | **pris en charge** depuis 0.4.0 : variantes *futex* de `std`, sans appel au noyau hors contention (`futex_wait` avec échéance absolue, `futex_wake`) | — |
-| `std::process::Command` | `Unsupported` | 4.4 |
-| `std::process::id` | 0, sans panique (depuis 0.2.1) : Basalte ne donne à un processus aucun numéro de lui-même | quand le bloc de démarrage le portera |
+| `std::process::Command` : `spawn`, `status`, `output`, `wait`, `try_wait`, `kill`, `id`, `args`, `env`, `env_clear`, `current_dir`, `Stdio::piped`, `null`, `inherit` | **pris en charge** depuis 0.5.0 (9.4) : le programme est un nom de l'image de démarrage (capacité `boot-image`) ou un chemin lu par `std::fs` ; arguments, environnement et chemins en UTF-8 (sinon `InvalidInput`) ; quota de l'enfant pris sur celui du parent (16 Mio par défaut) | — |
+| `Stdio::from(File)`, `Stdio::from(ChildStdout)` (le tuyau d'un enfant vers un autre), `std::io::pipe()`, `ChildStdout::try_clone` | `Unsupported` | non prévu en 4.4 |
+| `std::process::id` | **pris en charge** depuis 0.5.0 : identifiant donné par le noyau (`process_status`, page `PROCESS_STATUS_ID`) ; 0 si le noyau refuse | — |
 | `std::net` | `Unsupported` | étape 7 |
-| `std::io::stdin` | vide (lit 0 octet) | 4.4 (tuyaux) |
+| `std::io::stdin` | le tuyau que le parent a relié (`Stdio::piped()`) ; vide sinon (lit 0 octet ; `Stdio::inherit()` ne transmet pas l'entrée du parent) | — |
 | `std::random`, clés de `HashMap` | `rdrand` (aucun appel au noyau) ; sans lui, `abort` pour `random`, compteur de cycles pour les clés de `HashMap` (qui ne protègent alors que des collisions provoquées) | — |
 | `panic = unwind`, `catch_unwind` | **pris en charge** depuis 0.4.0 pour un programme construit avec `panic = unwind` (la cible le prend par défaut ; les exemples restent en `abort` sauf `std-unwind`) : crate `unwinding` (comme Xous), tables de `.eh_frame_hdr` lues au bloc de contrôle du fil ; panique dans un destructeur pendant un déroulement : `abort` | — |
 | `std::backtrace` | non capturée | hors étape 4 |
@@ -322,7 +324,9 @@ erreur si le processus n'a pas de capacité `log`), allocation (`Vec`,
 (message au journal, puis `abort`, ou déroulement avec `panic = unwind`),
 `Instant`, `SystemTime`, `sleep` (depuis 0.2.1), lecture de fichiers
 (depuis 0.3.0), fils, variables locales, verrous, déroulement (depuis
-0.4.0).
+0.4.0), arguments, environnement, dossier courant, identifiant, nombre de
+cœurs, relais de faute, processus et tuyaux, `std::os::silex` (depuis
+0.5.0).
 
 Les fichiers passent par `silex-rt-std` : `fs` (chemins, erreurs, client
 du protocole, essayés sur l'hôte et sous Miri contre un faux service au
@@ -371,6 +375,55 @@ sont une seule `Memory` (`memory_create` au compte du processus,
   absolue, jamais 0 ; seule l'échéance rend faux), `futex_wake`,
   `futex_wake_all` (Basalte recommence par pas de `FUTEX_STEP`).
 
+### 9.4 Processus, tuyaux, relais de faute (depuis 0.5.0)
+
+Sur Basalte 0.12.0 (`58998cf`) : chargeur `basalte_sys::spawn`, bloc de
+lancement `basalte-manifest::launch`, appel 32
+`thread_set_fault_handler`, `process_id`, `cpu_count`.
+
+- **Départ.** `silex_rt_std::sys::start` lit le bloc de départ (service
+  lancé par `init`) et le bloc de lancement (programme lancé par un
+  autre). Le journal est la capacité `log` ou la poignée nommée `log` ; le
+  service de fichiers la première capacité `endpoint:` ou la poignée
+  nommée `fs` ; l'image de démarrage la capacité `boot-image` ou la
+  poignée nommée `boot`. Arguments, environnement et dossier viennent du
+  bloc de lancement.
+- **Lancer.** `Command::spawn` trouve l'exécutable (nom dans l'image de
+  démarrage, projetée en lecture à 3 Tio à la première demande ; chemin
+  lu par `std::fs`), puis appelle le chargeur de Basalte (fenêtre de
+  travail de 1 Gio à 2 Tio, un lancement à la fois sous un verrou). Une
+  notification de fin par enfant ; `wait` l'attend, puis lit
+  `process_status` (code, faute et son adresse par `process_fault`, ou
+  mise à mort). `std::os::silex::process::ExitStatusExt::fault` rend le
+  vecteur et l'adresse.
+- **Ce que l'enfant reçoit.** Seulement des poignées nommées : `log` et
+  `fs` si le parent tient le droit `DUPLICATE` sur les siennes (`init`
+  ne le donne pas : exigence A22), les tuyaux de ses flux, et celles de
+  `CommandExt::grant`. Sans journal partageable, une sortie héritée est
+  relayée : un tuyau dont un fil du parent recopie le contenu vers sa
+  propre sortie. Un enfant d'un service n'a donc pas encore de fichiers.
+- **Tuyaux.** Un anneau de 64 Kio (`silex_rt_std::ring`, essayé sur
+  l'hôte et sous Miri : bouclage, fin, lecteur fermé, en-tête hostile,
+  producteur et consommateur concurrents) dans une `Memory` partagée,
+  plus deux notifications, « données » et « place » ; projeté dans une
+  case de 1 Mio à partir de 4 Tio (64 cases). Fin de fichier : l'écrivain
+  pose un drapeau et signale, à sa fin normale (`exit`, `abort`). Le bout
+  du parent garde une poignée de l'enfant (lecture d'état) : s'il meurt
+  sans fermer, l'attente bornée à 50 ms le voit, la lecture rend la fin
+  après les données, l'écriture `BrokenPipe`. La mort d'un parent tue ses
+  enfants (démontage de Basalte).
+- **Relais de faute.** Chaque fil a une pile de secours (16 Kio statiques
+  pour le fil initial, 4 pages au-dessus des messages dans la place d'un
+  fil créé) et son relais, posé au départ. Le relais reconnaît une faute
+  de page dans une garde de pile (celle du fil initial, au-dessus de son
+  tampon de messages, ou celle d'une place), écrit le débordement au
+  journal sans prendre de verrou (au tuyau de `stderr` sans journal) avec
+  le nom du fil que `std` lui donne, puis `abort`.
+- **`std::os::silex`** (instable, `silex_ext`) : `io::RawHandle`,
+  `AsRawHandle` pour `Child`, `env::named_handle`,
+  `process::CommandExt::{grant, quota}`, `process::ExitStatusExt::{fault,
+  killed}`.
+
 ## 10. Cibles mesurables
 
 | Mesure | Cible |
@@ -393,8 +446,8 @@ communes : [`etape-4-0-regles-communes.md`](../plans/etape-4-0-regles-communes.m
 |---|---|---|---|
 | [4.1](../plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | Série de correctifs, cible, construction ~~B~~ par la voie légère (9.1) ; `std` minimale (allocation, `stdout`, `exit`, `abort`, `panic = abort` provisoire) ; fils et `thread_local!` natif reportés (A3) | scénario `std-hello` : `std: hello from std` au journal du noyau, code de sortie 0 (livré) ; `std-panique` : message de panique puis `abort` (livré) ; `std-tls` : reporté, exige A3 |
 | [4.2](../plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | `fs`, `env`, temps ; espace de noms, dossier courant, environnement dans le bloc de démarrage ; **livré en 0.3.0 : temps, `fs` en lecture seule sur `ardoised` ; `env` vide faute de bloc de démarrage ; écriture à suivre** | scénario `std-fs` : écrire, lire, renommer, lister, supprimer sous `/data` ; `metadata().modified()` à moins de 1 s de `SystemTime::now()` ; `File::open("/system/…")` sans préfixe → `NotFound` ; `..` au-delà de `/data` → `NotFound` ; résultat vérifié hors ligne par `xtask disk ls` |
-| [4.3](../plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | Fils, synchronisation, `park`, déroulement (`panic = unwind`), aléa | scénario `std-fils` (livré, 1 et 4 cœurs) : fils, `Mutex` (4 × 10 000), `Condvar`, `RwLock`, `Once`, `park`, canaux, `scope`, `thread_local!`, places réemployées, piles bornées, clés de `HashMap` différentes d'un fil à l'autre, fichiers lus par 4 fils ; `std-unwind` (livré) : `catch_unwind`, destructeurs, panique d'un fil, double panique → `abort` ; `std-pile` (livré) : débordement → faute |
-| [4.4](../plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | `process`, tuyaux, `std::os::silex` | scénario `std-process` : un parent lance un enfant avec arguments, environnement et sortie en tuyau, lit `bonjour 42`, code de sortie 3 ; l'enfant liste son espace de noms → exactement `/config /cache /data` ; avec `namespace("/src", …)` → `/src` en plus |
+| [4.3](../plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | Fils, synchronisation, `park`, déroulement (`panic = unwind`), aléa | scénario `std-fils` (livré, 1 et 4 cœurs) : fils, `Mutex` (4 × 10 000), `Condvar`, `RwLock`, `Once`, `park`, canaux, `scope`, `thread_local!`, places réemployées, piles bornées, clés de `HashMap` différentes d'un fil à l'autre, fichiers lus par 4 fils ; `std-unwind` (livré) : `catch_unwind`, destructeurs, panique d'un fil, double panique → `abort` ; `std-pile` (livré) : débordement → faute, message `has overflowed its stack` depuis 0.5.0 |
+| [4.4](../plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | `process`, tuyaux, `std::os::silex` ; **livré en 0.5.0 sans espace de noms (A4) ni fichiers chez l'enfant (A22)** | scénario `std-process` : un parent lance un enfant avec arguments, environnement et sortie en tuyau, lit `bonjour 42`, code de sortie 3 ; l'enfant liste son espace de noms → exactement `/config /cache /data` ; avec `namespace("/src", …)` → `/src` en plus ; **livré** : `std-process` lance `std-enfant` (arguments, environnement, dossier, `stdin`/`stdout`/`stderr` en tuyaux, code 7, 1 Mio par `cat`, faute vue (vecteur 14, adresse), débordement de sa pile, sortie héritée relayée, `Stdio::null`, `kill`, programme absent), avec et sans KVM |
 | [4.5](../plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | Exécuteur de tests sous QEMU (`runner` de `cargo` → `xtask`), crates ordinaires vendues | scénario `std-tests` : une sélection des tests de `std` (fichiers, fils, processus, collections, formatage) et les tests de `regex`, `serde_json`, `memchr` (vendues pour les tests, licences permissives à vérifier, listées dans `docs/dependencies.md`) passent sur Silex — liste des tests et nombre de réussites comparés à l'hôte ; mesures de 10 consignées dans le CHANGELOG |
 
 À la fin de l'étape : un programme Rust ordinaire, construit sur l'hôte,

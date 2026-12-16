@@ -15,7 +15,7 @@
 //! - `stack: 4 MiB granted, 1 GiB refused (InvalidInput)` ;
 //! - `hashmap: random keys differ between threads` ;
 //! - `fs: 4 threads x 25 reads, same text` ;
-//! - `available_parallelism: unsupported` ;
+//! - `available_parallelism: <n> (kernel count)` (compte du noyau) ;
 //! - `mutex uncontended: … ns per lock and unlock` (mesure) ;
 //!
 //! puis `std: bye` sur `stderr` et la fin avec 0. Tout écart finit avec 1,
@@ -80,8 +80,8 @@ fn run() -> Result<(), String> {
     hashmap()?;
     files()?;
     match thread::available_parallelism() {
-        Err(_) => println!("available_parallelism: unsupported"),
-        Ok(n) => println!("available_parallelism: {n}"),
+        Err(e) => return Err(format!("available_parallelism: {e:?}")),
+        Ok(n) => println!("available_parallelism: {n} (kernel count)"),
     }
     uncontended();
     Ok(())

@@ -2,6 +2,27 @@
 
 Plan du jalon 4.4 · Règles communes : [etape-4-0-regles-communes.md](etape-4-0-regles-communes.md)
 
+**État (0.5.0, livré en une version, sur Basalte 0.12.0)** : arguments,
+environnement, dossier courant, identifiant et nombre de cœurs réels ;
+relais de faute (débordement de pile écrit, autre faute refaite) ;
+`Command` (lancement depuis l'image de démarrage ou un chemin, `wait`,
+`try_wait`, `kill`, code, faute visible), tuyaux sur anneau en mémoire
+partagée (anneau essayé sur l'hôte et sous Miri), `std::os::silex`
+(`grant`, `quota`, `fault`, `named_handle`, `AsRawHandle`). Scénario
+livré : `std-process` (avec et sans KVM) ; `std-pile` dit désormais le
+débordement. Écarts :
+
+- pas d'espace de noms (`std-process-ns`, `CommandExt::namespace`) :
+  Basalte n'a pas encore d'espace de noms des fichiers (A4) ;
+- un enfant d'un service n'a ni journal ni fichiers : `init` donne `log`
+  et `endpoint:` sans `DUPLICATE` (A22) ; `std` relaie sa sortie
+  héritée par un tuyau ;
+- `std-pipe-stress` réduit à 1 Mio par `cat` sur 1 cœur (Basalte 0.12.0
+  compte 1 cœur pour les fils) ; `std-kill` fondu dans `std-process`
+  (l'enfant d'un enfant tué n'est pas essayé) ;
+- `Command::output()` d'un programme trivial : 0,24 ms avec KVM, 6,3 ms
+  sans (cible < 5 ms).
+
 **Prouve** : `std::process::Command` lance, attend, relie par tuyaux ;
 l'enfant ne reçoit que ce qu'on nomme ; l'héritage d'espace de noms des
 outils (Q4) est tranché et testé.

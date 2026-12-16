@@ -28,6 +28,7 @@
 
 pub mod fs;
 pub mod line;
+pub mod ring;
 pub mod threads;
 pub mod time;
 pub mod tls;

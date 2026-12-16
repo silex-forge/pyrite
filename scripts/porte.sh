@@ -16,7 +16,8 @@
 #    en-têtes de programme dans le premier segment (`std` y lit le modèle
 #    du bloc de chaque fil) ;
 # 7. scénarios QEMU `std-hello`, `std-panique`, `std-fs`, `std-fils` (1 et
-#    4 cœurs), `std-pile` et `std-unwind`, avec KVM (s'il est là) et sans KVM, jugés par
+#    4 cœurs), `std-pile`, `std-unwind` et `std-process` (qui lance
+#    `std-enfant`), avec KVM (s'il est là) et sans KVM, jugés par
 #    `pyrite-banc` sur le banc commun `gres-banc` ;
 # 8. dossiers de construction sous 10 Gio.
 #
@@ -69,7 +70,7 @@ step "std et exemples pour la cible"
 for example in exemples/*/; do
     scripts/std.sh "$example"
 done
-for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs,fils,pile,unwind}; do
+for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs,fils,pile,unwind,process,enfant}; do
     header="$(readelf -hW "$elf")"
     segments="$(readelf -lW "$elf")"
     undefined="$(readelf -sW "$elf" | awk '$7 == "UND" && $8 != ""')"
@@ -103,7 +104,7 @@ for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs,fi
     echo "$elf : $(stat -c %s "$elf") octets, conforme"
 done
 
-for scenario in std-hello std-panique std-fs std-fils std-pile std-unwind; do
+for scenario in std-hello std-panique std-fs std-fils std-pile std-unwind std-process; do
     step "scénario $scenario"
     scripts/scenario.sh "$scenario"
     scripts/scenario.sh "$scenario" --sans-kvm

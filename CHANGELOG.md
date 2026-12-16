@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 — 2026-12-16 · « Lancer un programme »
+
+Jalon 4.4 : processus, tuyaux, `std::os::silex`, sur Basalte 0.12.0.
+
+- **Basalte `58998cf` (0.12.0) épinglé** (`basalte.rev`) : bloc de lancement, chargeur `basalte_sys::spawn` (fonctionnalité `spawn`), relais de faute (A19), compte des cœurs (A18), identifiant de processus.
+- **Départ** : `silex_rt_std::sys::start` lit le bloc de départ et le bloc de lancement ; journal, service de fichiers et image de démarrage viennent d'une capacité ou d'une poignée nommée (`log`, `fs`, `boot`).
+- **Environnement réel** : `env::args` (le premier : le nom du programme), `env::vars`/`var` modifiables par `set_var`/`remove_var` (table du processus), `current_dir`/`set_current_dir` (vérifié auprès du service de fichiers), chemins relatifs de `std::fs` pris depuis le dossier courant, `process::id` (identifiant du noyau), `available_parallelism` (`system_info`, 1 cœur aujourd'hui). Un service lancé par `init` garde des arguments et un environnement vides et `/` pour dossier.
+- **Relais de faute** : chaque fil a une pile de secours (16 Kio pour le fil initial, 4 pages dans la place d'un fil créé) et son relais (`thread_set_fault_handler`). Une faute de page dans une garde de pile écrit `thread '<nom>' has overflowed its stack` et `fatal runtime error: stack overflow, aborting`, puis `abort` ; une autre faute est écrite au journal puis refaite, et le parent voit la faute. `std-pile` attend désormais ces deux lignes.
+- **`std::process::Command`** : programme nommé dans l'image de démarrage ou chemin lu par `std::fs` ; `spawn`, `status`, `output`, `wait`, `try_wait`, `kill`, `id` ; arguments, environnement et dossier par le bloc de lancement ; quota de l'enfant pris sur celui du parent (16 Mio par défaut) ; code de sortie, faute (vecteur, adresse) ou mise à mort. Un lancement à la fois sous un verrou. Erreurs du noyau et du chargeur rendues en `io::Error`, jamais de panique.
+- **Tuyaux** : anneau de 64 Kio dans une `Memory` partagée et deux notifications (« données », « place »), conception de Basalte ; `silex_rt_std::ring` essayé sur l'hôte et sous Miri (bouclage, fin de fichier, lecteur fermé, en-tête hostile, producteur et consommateur concurrents ; rouge vu d'abord : positions près du maximum, corrigé par un calcul modulo 2⁶⁴ ; deux mutations rejetées). Fin de fichier à la fin normale de l'écrivain ; le bout du parent voit la mort de l'enfant (attente bornée à 50 ms) : fin de fichier après les données, `BrokenPipe` en écriture. `Stdio::piped()`, `null()`, `inherit()` ; `stdin` d'un enfant lit son tuyau.
+- **Sortie héritée relayée** : `init` ne donne ni `log` ni `endpoint:` avec `DUPLICATE` (A22) ; un service ne peut donc pas les donner à un enfant. La sortie héritée d'un enfant passe par un tuyau qu'un fil du parent recopie vers sa propre sortie ; le relais de faute d'un enfant sans journal écrit au tuyau de `stderr`.
+- **`std::os::silex`** (instable, `silex_ext`) : `io::RawHandle`, `AsRawHandle` pour `Child`, `env::named_handle`, `process::CommandExt::{grant, quota}`, `process::ExitStatusExt::{fault, killed}`.
+- **Correctif** `0011-silex-processus-tuyaux-lancement.patch` ; `0001`–`0010` inchangés. Correctif provisoire `toolchain/amont/basalte-0001-bootimg-rustc-dep-of-std.patch` (A21) appliqué par `scripts/basalte.sh` à la copie de Basalte seulement.
+- **Scénario `std-process`** (avec et sans KVM) : `std-process` lance `std-enfant` (dans l'image de démarrage, absent du manifeste) : arguments, environnement, dossier `/Documents`, `stdin`/`stdout`/`stderr` en tuyaux, code 7 ; 1 Mio aller-retour par `cat` ; faute de l'enfant (vecteur 14 à 0x10) ; débordement de sa pile (`thread 'main' has overflowed its stack`) ; sortie héritée relayée ; `Stdio::null` ; `kill` (fin de fichier, `BrokenPipe`) ; programme absent (`NotFound`). `Command::output()` d'un programme trivial : 0,24 ms avec KVM, 6,3 ms sans. `std-fils` lit `available_parallelism`. `scenario.sh` embarque les enfants d'un scénario.
+- **Non pris en charge** (conception, 9.2) : espace de noms (A4), fichiers et journal chez l'enfant d'un service (A22), `Stdio::from(File)` et tuyau d'un enfant vers un autre, `io::pipe()`, `home_dir`, `temp_dir`, `current_exe`.
+- **Demandes amont** : A21 (`rustc-dep-of-std` sur `basalte-bootimg`), A22 (`log` et `endpoint:` donnables) ; A18 et A19 fournies.
+- README, conception (9.2, 9.4 nouvelle, jalons), plan 4.4 (état), exigences amont à jour.
+
 ## 0.4.0 — 2026-12-16 · « Plusieurs fils »
 
 Jalon 4.3 : fils, variables locales, verrous, déroulement, aléa.

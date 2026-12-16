@@ -15,7 +15,7 @@ Classement : **bloquant** (le jalon aval ne peut pas être prouvé sans),
 **à préciser** (une phrase de conception suffit). Le « jalon où
 l'ajouter » est le plus tôt possible sans défaire un jalon livré.
 
-## État au 2026-12-16 (Pyrite 0.4.0, Basalte `f033be2`, v0.11.0, Ardoise `819997f`, v0.14.1)
+## État au 2026-12-16 (Pyrite 0.5.0, Basalte `58998cf`, v0.12.0, Ardoise `819997f`, v0.14.1)
 
 Le dépôt Silex a été découpé : le noyau, ses crates de `rt`
 (`basalte-abi`, `basalte-sys`…) et le chargeur d'exécutables
@@ -26,10 +26,12 @@ dépôt.
 |---|---|---|---|
 | A3 | **fourni** par Basalte 0.11.0 (`f033be2`) : `PT_TLS` accepté par `basalte-elf::pie`, bloc du fil initial posé par `init` (variante II, `fs:0` lui-même, `fs:8`/`fs:16` = `.eh_frame_hdr`) ; employé depuis Pyrite 0.4.0 (`thread_local!` natif, bloc de chaque fil créé disposé de même, tables du déroulement lues à `fs:8`) | Basalte | aucun |
 | A8 | **fourni** par Basalte 0.11.0 (`f033be2`) : fonctionnalité `rustc-dep-of-std` sur `basalte-abi`, `-arch`, `-heap`, `-manifest`, `-sys`, sans `_start` ni gestionnaire de panique sous elle ; épinglé depuis Pyrite 0.2.1 | Basalte | aucun : le correctif provisoire de Pyrite est retiré |
-| Bloc de démarrage | **en partie** : le bloc de départ d'un service (`basalte-manifest::start`) donne ses capacités et leurs poignées ; manquent arguments, environnement, espace de noms, graine, numéro du processus (jalon 3.1 de Silex, `silex-spawn`) | Basalte, Silex | un programme `std` est un service lancé par `init` ; `args()` et `vars()` vides ; `process::id()` rend 0 |
+| Bloc de démarrage | **fourni en grande partie** par Basalte 0.12.0 (`58998cf`) : bloc de lancement `basalte-manifest::launch` (arguments, environnement, dossier courant, poignées nommées) écrit par `basalte_sys::spawn`, identifiant par `process_status` ; employé depuis Pyrite 0.5.0. Manque l'espace de noms (A4) | Basalte, Silex | un service lancé par `init` n'a ni arguments ni environnement, et `/` pour dossier |
 | A16 | **fourni** par Ardoise 0.14.1 (`819997f`) : fonctionnalité `rustc-dep-of-std` sur `ardoise-proto`, vérifiée par `scripts/std-dep.sh` d'Ardoise ; épinglé depuis Pyrite 0.3.1 | Ardoise | aucun : le correctif provisoire de Pyrite 0.3.0 est retiré |
-| A18 | **manque** (non bloquant) : un processus ne peut pas lire le nombre de cœurs sans capacité (`system_stats` exige la racine) | Basalte | `thread::available_parallelism` rend `Err` |
-| A19 | **manque** (non bloquant) : un processus n'apprend pas sa propre faute (le noyau le termine, seul son superviseur lit `process_fault`) | Basalte | le débordement de pile d'un fil est une faute sur la page de garde, sans la ligne `has overflowed its stack` |
+| A18 | **fourni** par Basalte 0.12.0 (`58998cf`) : `basalte_sys::cpu_count()` (`system_info`, aucune capacité) ; employé depuis Pyrite 0.5.0 (`available_parallelism`) | Basalte | aucun |
+| A19 | **fourni** par Basalte 0.12.0 (`58998cf`) : appel 32 `thread_set_fault_handler(entrée, pile)` ; employé depuis Pyrite 0.5.0 (relais de faute de chaque fil, `has overflowed its stack`) | Basalte | aucun |
+| A21 | **DEMANDE AMONT** (Pyrite 0.5.0) : fonctionnalité `rustc-dep-of-std` sur `basalte-bootimg` (dépendance optionnelle `core` = `rustc-std-workspace-core`, comme les autres crates de A8), pour que `std` lise l'image de démarrage et y trouve le programme à lancer | Basalte | correctif provisoire `toolchain/amont/basalte-0001-bootimg-rustc-dep-of-std.patch` (manifeste et `Cargo.lock`), appliqué par `scripts/basalte.sh` à la copie `target/basalte` seulement, jamais au dépôt de Basalte ; à retirer dès la version qui l'apporte |
+| A22 | **DEMANDE AMONT** (Pyrite 0.5.0) : `init` donne `log` (droit `WRITE`) et `endpoint:` (droit `SEND`) sans `DUPLICATE` ; un service ne peut donc les donner à ses enfants (`process_grant` exige `DUPLICATE`). Demande : une façon, déclarée au manifeste (par exemple `log+give`, `endpoint:fs+give`), de recevoir ces capacités avec `DUPLICATE` | Basalte | l'enfant d'un service n'a ni journal ni fichiers ; `std` relaie sa sortie héritée par un tuyau vers la sortie du parent ; le relais de faute de l'enfant écrit au tuyau de `stderr` |
 | A20 | **à préciser** (constat) : la mémoire d'un objet détruit est rendue au quota par pas bornés à chaque battement ; 200 créations et fins de fils rapprochées (264 Kio chacun) épuisaient un quota de 48 Mio sous QEMU | Basalte | `std` garde la projection d'un fil fini pour le suivant (É4, 9.3) ; à dire dans la conception de Basalte (le quota d'un processus qui libère vite peut manquer un moment) |
 | A17 | **à préciser** : désigner le service de fichiers d'un client. `std` prend la **première** capacité `endpoint:` de son bloc de départ ; un programme qui appelle aussi un autre service doit la déclarer en premier. À remplacer par l'espace de noms du bloc de démarrage de Silex (A4) | Basalte, Silex | convention écrite dans la conception (É4, 9.2) |
 

@@ -4,6 +4,9 @@
 # commandes `cargo xtask image` et `cargo xtask esp` composent l'image de
 # démarrage des essais, et `std` y prend `basalte-sys` (fonctionnalité
 # `rustc-dep-of-std`, publiée par Basalte 0.11.0 : exigence amont A8).
+# Les correctifs provisoires de toolchain/amont/basalte-*.patch (exigence
+# A21 : `rustc-dep-of-std` sur `basalte-bootimg`) sont appliqués à cette
+# copie seulement.
 #
 # Source de la copie : PYRITE_BASALTE_SOURCE, sinon le dépôt frère
 # `../basalte`, sinon le dépôt public. Le dépôt source n'est jamais
@@ -47,6 +50,18 @@ checkout() {
 }
 
 checkout target/basalte
+
+# Correctifs provisoires de la copie (jamais du dépôt de Basalte), en
+# attendant l'exigence amont qu'ils mettent en œuvre ; appliqués une fois.
+for patch in toolchain/amont/basalte-*.patch; do
+    [[ -f "$patch" ]] || continue
+    if ! git -C target/basalte apply --reverse --check "$root/$patch" 2>/dev/null; then
+        git -C target/basalte apply "$root/$patch" || {
+            echo "le correctif $patch ne s'applique pas" >&2
+            exit 1
+        }
+    fi
+done
 
 [[ "${1:-}" == "--build" ]] || exit 0
 

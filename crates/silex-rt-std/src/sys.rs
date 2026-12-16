@@ -19,7 +19,7 @@ use core::time::Duration;
 use ardoise_proto::{DATA_MAX, LABEL, Link, Words};
 use basalte_abi::BUFFER_DATA;
 use basalte_sys::heap::{ProcessHeap, heap_words};
-use basalte_sys::start::{Cap, StartWord, start_block};
+use basalte_sys::start::{Cap, Launch, StartWord, launch_block, start_block};
 use basalte_sys::{EXIT_PANIC, Error, LOG_LINE_MAX, message_info};
 
 use crate::fs::{Files, FsError};
@@ -43,6 +43,55 @@ static FS_ENDPOINT: AtomicU64 = AtomicU64::new(0);
 /// départ) ; 0 sans elle.
 static MESSAGES: AtomicU64 = AtomicU64::new(0);
 
+/// Poignée de l'image de démarrage (`boot-image`, ou nommée `boot`) ; 0
+/// sans elle.
+static BOOT: AtomicU64 = AtomicU64::new(0);
+
+/// Une valeur posée une fois par [`start`], avant tout autre fil, puis
+/// seulement lue.
+struct SetOnce<T>(UnsafeCell<Option<T>>);
+
+// SAFETY: écrite une fois par `start` (fil initial, avant `main` et tout
+// autre fil), lue ensuite seulement.
+unsafe impl<T: Sync> Sync for SetOnce<T> {}
+
+impl<T> SetOnce<T> {
+    const fn new() -> Self {
+        Self(UnsafeCell::new(None))
+    }
+
+    /// # Safety
+    ///
+    /// Appelé par `start` seulement, avant tout autre accès.
+    unsafe fn set(&self, value: T) {
+        // SAFETY: par le contrat, personne ne lit encore.
+        unsafe { *self.0.get() = Some(value) };
+    }
+
+    fn get(&self) -> Option<&T> {
+        // SAFETY: plus aucune écriture après `start` (voir `Sync`).
+        unsafe { (*self.0.get()).as_ref() }
+    }
+}
+
+/// Le bloc de lancement (arguments, environnement, dossier, poignées
+/// nommées), projeté en lecture pour la vie du processus.
+static LAUNCH: SetOnce<Launch<'static>> = SetOnce::new();
+
+/// Mods pipes et lancement.
+mod pipes;
+pub mod spawn;
+pub use pipes::{PipeEnd, PipeError};
+
+/// Les flux standard de ce processus quand son lanceur les a reliés à un
+/// tuyau (poignées nommées `stdin`, `stdout`, `stderr` et leurs
+/// `.data`, `.room`), ou les a fermés (`stdout.null`, `stderr.null`).
+static STDIN_PIPE: SetOnce<PipeEnd> = SetOnce::new();
+static STDOUT_PIPE: SetOnce<PipeEnd> = SetOnce::new();
+static STDERR_PIPE: SetOnce<PipeEnd> = SetOnce::new();
+static STDOUT_NULL: AtomicBool = AtomicBool::new(false);
+static STDERR_NULL: AtomicBool = AtomicBool::new(false);
+
 /// Borne du tas de `std` : 1 Gio d'adresses, pris par tranches de 2 Mio à
 /// la demande. Provisoire : la conception (É4, 4) vise 64 Gio d'adresses
 /// réservées, qu'attend l'exigence amont A2 (projections fusionnées).
@@ -53,33 +102,183 @@ pub const HEAP_BYTES: usize = 1 << 30;
 /// Basalte.
 static HEAP: ProcessHeap<{ heap_words(HEAP_BYTES) }> = ProcessHeap::new();
 
-/// Lit le bloc de départ et retient la capacité `log` et la première
-/// capacité `endpoint:` (le service de fichiers), s'il y en a, et la page
-/// du tampon de messages du fil initial. Aucun appel au noyau : le bloc
-/// est une page projetée par `init`. Un bloc illisible laisse le
-/// processus sans journal (sa sortie est perdue) et sans fichiers, jamais
-/// en panique.
+/// Lit le bloc de départ (service lancé par `init`) et le bloc de
+/// lancement (programme lancé par un autre, `basalte_sys::spawn`), et
+/// retient :
+///
+/// - le journal : capacité `log`, sinon la poignée nommée `log` ;
+/// - le service de fichiers : première capacité `endpoint:`, sinon la
+///   poignée nommée `fs` ;
+/// - l'image de démarrage : capacité `boot-image`, sinon nommée `boot` ;
+/// - la page du tampon de messages du fil initial ;
+/// - arguments, environnement, dossier courant ;
+/// - les flux standard reliés à des tuyaux (projetés ici).
+///
+/// `thread_name` écrit le nom du fil courant dans le tampon donné et rend
+/// sa longueur (`std` le connaît, pas cette crate) ; le relais de faute
+/// s'en sert pour dire quel fil a débordé.
+///
+/// Pose enfin le relais de faute du fil initial. Les blocs sont des pages
+/// projetées par le lanceur ; un bloc illisible laisse le processus sans
+/// ce qu'il porterait, jamais en panique.
 ///
 /// # Safety
 ///
-/// Le processus est un service lancé par `init`, `word` est le mot reçu
-/// en `rdi` par `_start`, et l'appel précède tout autre de ce module.
-pub unsafe fn start(word: u64) {
-    // SAFETY: par le contrat de la fonction, `init` a projeté le bloc de
-    // départ en lecture seule à l'adresse que `word` désigne.
-    let Ok(block) = (unsafe { start_block(word) }) else {
-        return;
+/// `word` est le mot reçu en `rdi` par `_start` d'un processus chargé par
+/// `init` ou par `basalte_sys::spawn`, et l'appel précède tout autre de ce
+/// module (fil initial seul).
+pub unsafe fn start(word: u64, thread_name: fn(&mut [u8]) -> usize) {
+    // SAFETY: fil initial, avant tout autre accès (contrat de `start`).
+    unsafe { THREAD_NAME.set(thread_name) };
+    MESSAGES.store(StartWord::decode(word).messages, Ordering::Relaxed);
+    // SAFETY: par le contrat de la fonction, le lanceur a projeté le bloc
+    // de départ, et le bloc de lancement s'il l'annonce, en lecture seule.
+    let block = unsafe { start_block(word) }.ok();
+    // SAFETY: idem.
+    let launch = unsafe { launch_block(word) }.ok();
+    let named = |name: &str| launch.as_ref().and_then(|l| l.handle(name)).map(u64::from);
+    let from_block = |cap: Cap| block.as_ref().and_then(|b| b.handle(cap)).map(u64::from);
+    if let Some(log) = from_block(Cap::Log).or_else(|| named("log")) {
+        LOG.store(log, Ordering::Relaxed);
+    }
+    let endpoint = block
+        .as_ref()
+        .and_then(|b| b.find(|cap| matches!(cap, Cap::Endpoint(_))))
+        .and_then(|grant| grant.handle)
+        .map(u64::from)
+        .or_else(|| named("fs"));
+    if let Some(endpoint) = endpoint {
+        FS_ENDPOINT.store(endpoint, Ordering::Relaxed);
+    }
+    if let Some(boot) = from_block(Cap::BootImage).or_else(|| named("boot")) {
+        BOOT.store(boot, Ordering::Relaxed);
+    }
+    let pipe = |name: &str, writer: bool| {
+        let data = alloc_name(name, ".data");
+        let room = alloc_name(name, ".room");
+        let (memory, data, room) = (named(name)?, named(data.as_str()?)?, named(room.as_str()?)?);
+        PipeEnd::adopt(memory, data, room, writer).ok()
     };
-    if let Some(log) = block.handle(Cap::Log) {
-        LOG.store(u64::from(log), Ordering::Relaxed);
+    // SAFETY: fil initial, avant tout autre accès (contrat de `start`).
+    unsafe {
+        if let Some(end) = pipe("stdin", false) {
+            STDIN_PIPE.set(end);
+        }
+        if let Some(end) = pipe("stdout", true) {
+            STDOUT_PIPE.set(end);
+        }
+        if let Some(end) = pipe("stderr", true) {
+            STDERR_PIPE.set(end);
+        }
     }
-    let files = block
-        .find(|cap| matches!(cap, Cap::Endpoint(_)))
-        .and_then(|grant| grant.handle);
-    if let Some(endpoint) = files {
-        FS_ENDPOINT.store(u64::from(endpoint), Ordering::Relaxed);
-        MESSAGES.store(StartWord::decode(word).messages, Ordering::Relaxed);
+    STDOUT_NULL.store(named("stdout.null").is_some(), Ordering::Relaxed);
+    STDERR_NULL.store(named("stderr.null").is_some(), Ordering::Relaxed);
+    if let Some(launch) = launch {
+        // SAFETY: idem.
+        unsafe { LAUNCH.set(launch) };
     }
+    // SAFETY: fil initial ; sa pile de secours n'est qu'à lui.
+    unsafe { set_main_fault_relay() };
+}
+
+/// Un nom de poignée composé (`stdout` + `.data`), sans allocation.
+#[derive(Clone, Copy)]
+struct ShortName {
+    bytes: [u8; 32],
+    len: usize,
+}
+
+impl ShortName {
+    fn as_str(&self) -> Option<&str> {
+        core::str::from_utf8(self.bytes.get(..self.len)?).ok()
+    }
+}
+
+fn alloc_name(base: &str, suffix: &str) -> ShortName {
+    let mut name = ShortName {
+        bytes: [0; 32],
+        len: 0,
+    };
+    for &b in base.as_bytes().iter().chain(suffix.as_bytes()) {
+        if let Some(slot) = name.bytes.get_mut(name.len) {
+            *slot = b;
+            name.len = name.len.saturating_add(1);
+        }
+    }
+    name
+}
+
+/// Arguments du programme (le premier : son nom) ; aucun pour un service
+/// lancé par `init`.
+pub fn args() -> impl Iterator<Item = &'static str> {
+    LAUNCH.get().into_iter().flat_map(Launch::args)
+}
+
+/// Environnement reçu au lancement.
+pub fn env() -> impl Iterator<Item = (&'static str, &'static str)> {
+    LAUNCH.get().into_iter().flat_map(Launch::env)
+}
+
+/// Dossier courant reçu au lancement, `/` sans bloc de lancement (ou
+/// avec un dossier vide).
+#[must_use]
+pub fn cwd() -> &'static str {
+    LAUNCH
+        .get()
+        .map(Launch::cwd)
+        .filter(|cwd| !cwd.is_empty())
+        .unwrap_or("/")
+}
+
+/// La poignée nommée `name` du bloc de lancement.
+#[must_use]
+pub fn named_handle(name: &str) -> Option<u64> {
+    LAUNCH.get()?.handle(name).map(u64::from)
+}
+
+/// Droit `DUPLICATE` de Basalte : sans lui, une poignée ne se donne pas.
+const DUPLICATE: u64 = 64;
+
+/// Poignées que `std` donne par défaut à un enfant, avec les droits que
+/// ce processus tient : le journal (`log`) et le service de fichiers
+/// (`fs`), s'il les a et peut les donner (droit `DUPLICATE` ; `init` ne
+/// le donne pas aujourd'hui, exigence A22). Poignée 0 sinon. Capacité :
+/// `handle_info` de chacune.
+#[must_use]
+pub fn inherited() -> [(&'static str, u64, u64); 2] {
+    let grantable = |handle: u64| {
+        let rights = spawn::rights_of(handle).unwrap_or(0);
+        if handle != 0 && rights & DUPLICATE != 0 {
+            (handle, rights)
+        } else {
+            (0, 0)
+        }
+    };
+    let (log, log_rights) = grantable(LOG.load(Ordering::Relaxed));
+    let (fs, fs_rights) = grantable(FS_ENDPOINT.load(Ordering::Relaxed));
+    [("log", log, log_rights), ("fs", fs, fs_rights)]
+}
+
+/// Vrai si la sortie `stream` de ce processus va au journal et qu'un
+/// enfant peut recevoir ce journal : il y écrit alors lui-même. Sinon
+/// `std` relaie la sortie de l'enfant par un tuyau.
+#[must_use]
+pub fn child_can_share(stream: Stream) -> bool {
+    matches!(sink(stream), Sink::Log) && inherited()[0].1 != 0
+}
+
+/// Identifiant de ce processus, donné par le noyau (croissant, jamais
+/// réutilisé) ; 0 si le noyau refuse. Capacité : la poignée du processus
+/// sur lui-même (`process_status`, page `PROCESS_STATUS_ID`).
+#[must_use]
+pub fn process_id() -> u64 {
+    basalte_sys::process_id(u64::from(basalte_sys::INIT_SELF)).unwrap_or(0)
+}
+
+/// Cœurs qui servent des fils. Capacité : aucune (`system_info`).
+#[must_use]
+pub fn cpu_count() -> Option<u64> {
+    basalte_sys::cpu_count().ok().filter(|&n| n > 0)
 }
 
 /// Pourquoi un texte n'est pas allé au journal.
@@ -212,19 +411,236 @@ fn flush_all() {
     let _ = flush(Stream::Err, false);
 }
 
+/// Où va un flux de sortie.
+#[derive(Clone, Copy, Debug)]
+enum Sink {
+    Log,
+    Pipe(&'static PipeEnd),
+    Null,
+}
+
+fn sink(stream: Stream) -> Sink {
+    let (pipe, null) = match stream {
+        Stream::Out => (&STDOUT_PIPE, &STDOUT_NULL),
+        Stream::Err => (&STDERR_PIPE, &STDERR_NULL),
+    };
+    match pipe.get() {
+        Some(end) => Sink::Pipe(end),
+        None if null.load(Ordering::Relaxed) => Sink::Null,
+        None => Sink::Log,
+    }
+}
+
+/// Pourquoi une sortie standard a échoué.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamError {
+    /// Le journal a refusé (voir [`write_log`]).
+    Log(LogError),
+    /// Le tuyau est rompu : son lecteur a fermé ou est mort.
+    Broken,
+}
+
+/// Écrit `text` sur la sortie `stream` : le tuyau que le lanceur a relié
+/// à ce flux, rien s'il l'a fermé, le journal sinon ([`write_log`]).
+/// Capacités : celles de [`PipeEnd::write`] ou de [`write_log`].
+///
+/// # Errors
+///
+/// [`StreamError`].
+pub fn write_stream(stream: Stream, text: &[u8]) -> Result<usize, StreamError> {
+    match sink(stream) {
+        Sink::Pipe(end) => end.write(text).map_err(|_| StreamError::Broken),
+        Sink::Null => Ok(text.len()),
+        Sink::Log => write_log(stream, text).map_err(StreamError::Log),
+    }
+}
+
+/// Vide la sortie `stream` (un tuyau n'a rien en attente de ce côté).
+///
+/// # Errors
+///
+/// Le refus du journal.
+pub fn flush_stream(stream: Stream) -> Result<(), StreamError> {
+    match sink(stream) {
+        Sink::Log => flush_log(stream).map_err(StreamError::Log),
+        Sink::Pipe(_) | Sink::Null => Ok(()),
+    }
+}
+
+/// Lit l'entrée standard : le tuyau `stdin` que le lanceur a relié, 0
+/// (fin) sans lui. Capacités : celles de [`PipeEnd::read`].
+pub fn read_stdin(buf: &mut [u8]) -> usize {
+    STDIN_PIPE.get().map_or(0, |end| end.read(buf))
+}
+
+/// Ferme les bouts de tuyau des flux standard : le parent voit la fin.
+fn close_streams() {
+    for pipe in [&STDOUT_PIPE, &STDERR_PIPE, &STDIN_PIPE] {
+        if let Some(end) = pipe.get() {
+            end.close();
+        }
+    }
+}
+
 /// Termine le processus avec `code` (les 32 bits de l'entier, tels quels),
-/// après avoir vidé les restes de `stdout` et `stderr` au journal.
-/// Capacité : aucune (`process_exit` vise le processus appelant).
+/// après avoir vidé les restes de `stdout` et `stderr` au journal et
+/// fermé les tuyaux des flux standard. Capacité : aucune (`process_exit`
+/// vise le processus appelant), `notify` des tuyaux.
 pub fn exit(code: i32) -> ! {
     flush_all();
+    close_streams();
     basalte_sys::process_exit(u64::from(code.cast_unsigned()))
 }
 
 /// Fin anormale (`abort`, panique en `panic = abort`) : code
-/// `EXIT_PANIC`, que le noyau et `init` reconnaissent. Capacité : aucune.
+/// `EXIT_PANIC`, que le noyau et `init` reconnaissent. Capacités : celles
+/// de [`exit`].
 pub fn abort() -> ! {
     flush_all();
+    close_streams();
     basalte_sys::process_exit(EXIT_PANIC)
+}
+
+/// Nom du fil courant, donné par `std` à [`start`].
+static THREAD_NAME: SetOnce<fn(&mut [u8]) -> usize> = SetOnce::new();
+
+/// Pile de secours du relais de faute du fil initial.
+#[repr(C, align(16))]
+struct AltStack(UnsafeCell<[u8; MAIN_ALT_BYTES]>);
+
+const MAIN_ALT_BYTES: usize = 16 * 1024;
+
+// SAFETY: seul le noyau y pose `rsp`, pour le relais du fil initial.
+unsafe impl Sync for AltStack {}
+
+static MAIN_ALT: AltStack = AltStack(UnsafeCell::new([0; MAIN_ALT_BYTES]));
+
+/// Vecteur d'une faute de page.
+const PAGE_FAULT: u64 = 14;
+
+/// Pose le relais de faute du fil initial, sur [`MAIN_ALT`]. Capacité :
+/// aucune (`thread_set_fault_handler` vise le fil appelant). Un refus
+/// laisse le fil sans relais : une faute le tue sans message, comme avant.
+///
+/// # Safety
+///
+/// Fil initial, une fois.
+unsafe fn set_main_fault_relay() {
+    let top = MAIN_ALT.0.get().addr().saturating_add(MAIN_ALT_BYTES);
+    if let Ok(top) = u64::try_from(top) {
+        set_fault_relay(top);
+    }
+}
+
+fn set_fault_relay(stack_top: u64) {
+    let entry = (fault_relay as extern "C" fn(u64, u64, u64, u64) -> !) as usize as u64;
+    let _ = basalte_sys::thread_set_fault_handler(entry, stack_top);
+}
+
+/// Vrai si `address` est dans une page de garde de pile : celle du fil
+/// initial (juste au-dessus de son tampon de messages, disposition de
+/// Basalte) ou celle d'une place de fil.
+fn in_guard(address: u64) -> bool {
+    let messages = MESSAGES.load(Ordering::Relaxed);
+    let page = crate::threads::PAGE;
+    let main = messages != 0
+        && messages
+            .checked_add(page)
+            .is_some_and(|guard| (guard..guard.saturating_add(page)).contains(&address));
+    main || crate::threads::guard_slot(address).is_some()
+}
+
+/// Écrit une ligne au journal sans prendre de verrou (le fil fautif peut
+/// tenir celui des lignes en attente) ; sans journal, au tuyau de
+/// `stderr`. Capacités : `log` (`log_write`), ou celles de
+/// [`PipeEnd::write`].
+fn relay_line(parts: &[&[u8]]) {
+    let log = LOG.load(Ordering::Relaxed);
+    let mut line = [0u8; 160];
+    let mut len = 0;
+    for &b in parts.iter().flat_map(|p| p.iter()) {
+        if let Some(slot) = line.get_mut(len) {
+            *slot = b;
+            len = len.saturating_add(1);
+        }
+    }
+    let line = line.get(..len).unwrap_or_default();
+    if log != 0 {
+        let _ = send_line(log, line);
+    } else if let Some(end) = STDERR_PIPE.get() {
+        // Sans journal (enfant d'un service) : le tuyau de `stderr`, que
+        // le parent relaie.
+        let mut rest = line;
+        while let Some(n) = end.write(rest).ok().filter(|&n| n > 0) {
+            rest = rest.get(n..).unwrap_or_default();
+            if rest.is_empty() {
+                let _ = end.write(b"\n");
+                break;
+            }
+        }
+    }
+}
+
+/// Écrit `value` en hexadécimal dans `out`, rend la tranche écrite.
+fn hex(value: u64, out: &mut [u8; 18]) -> &[u8] {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut rest = value;
+    for slot in out.iter_mut().rev() {
+        let digit = usize::try_from(rest & 0xF).unwrap_or(0);
+        *slot = DIGITS.get(digit).copied().unwrap_or(b'0');
+        rest >>= 4;
+    }
+    let [zero, x, ..] = out;
+    (*zero, *x) = (b'0', b'x');
+    out
+}
+
+/// Relais de faute (appel 32 de Basalte) : le noyau l'appelle une fois,
+/// sur la pile de secours du fil, avec l'adresse, l'instruction, le
+/// vecteur et le code d'erreur de la faute ; il est alors retiré.
+///
+/// - Une faute de page dans une garde de pile est un débordement : `std`
+///   écrit « thread '<nom>' has overflowed its stack » et « fatal runtime
+///   error: stack overflow, aborting » au journal, puis le processus
+///   termine comme un `abort` (code `EXIT_PANIC`), comme sous Unix.
+/// - Toute autre faute est écrite au journal, puis refaite : sans relais,
+///   le noyau tue le processus pour faute, et son parent la voit.
+extern "C" fn fault_relay(address: u64, rip: u64, vector: u64, _error: u64) -> ! {
+    if vector == PAGE_FAULT && in_guard(address) {
+        let mut name = [0u8; 64];
+        let len = THREAD_NAME
+            .get()
+            .map_or(0, |f| f(&mut name))
+            .min(name.len());
+        let name = match name.get(..len) {
+            Some(n) if !n.is_empty() => n,
+            _ => b"<unknown>".as_slice(),
+        };
+        relay_line(&[b"thread '", name, b"' has overflowed its stack"]);
+        relay_line(&[b"fatal runtime error: stack overflow, aborting"]);
+        abort();
+    }
+    let (mut a, mut r) = ([0u8; 18], [0u8; 18]);
+    let mut v = [0u8; 18];
+    relay_line(&[
+        b"fatal fault: vector ",
+        hex(vector, &mut v),
+        b" at ",
+        hex(address, &mut a),
+        b", instruction ",
+        hex(rip, &mut r),
+    ]);
+    flush_all();
+    if vector == PAGE_FAULT
+        && let Ok(address) = usize::try_from(address)
+    {
+        // SAFETY: aucune garantie voulue : la lecture est faite pour
+        // fauter de nouveau, maintenant que le relais est retiré.
+        unsafe { core::ptr::with_exposed_provenance::<u8>(address).read_volatile() };
+    }
+    // SAFETY: `ud2` faute toujours ; le relais est retiré, le noyau tue
+    // le processus pour faute.
+    unsafe { core::arch::asm!("ud2", options(noreturn)) }
 }
 
 /// Un mot de `rdrand`, s'il existe sur ce processeur. Aucun appel au
@@ -551,6 +967,7 @@ struct Start {
     entry: extern "C" fn(u64),
     arg: u64,
     messages: u64,
+    alt_top: u64,
 }
 
 const _: () = assert!(size_of::<Start>() as u64 <= START_RECORD);
@@ -568,7 +985,8 @@ extern "C" fn thread_trampoline() -> ! {
     )
 }
 
-/// Suite du départ : retient le tampon de messages du fil, appelle
+/// Suite du départ : retient le tampon de messages du fil, pose son
+/// relais de faute sur la pile de secours de la place, appelle
 /// `entry(arg)`, puis termine le fil (`thread_exit`, aucune capacité). Le
 /// noyau signale alors la notification de fin.
 extern "C" fn thread_run(start: *const Start) -> ! {
@@ -579,8 +997,10 @@ extern "C" fn thread_run(start: *const Start) -> ! {
         entry,
         arg,
         messages,
+        alt_top,
     } = unsafe { start.read() };
     THREAD_MESSAGES.set(messages);
+    set_fault_relay(alt_top);
     entry(arg);
     basalte_sys::thread_exit()
 }
@@ -835,6 +1255,7 @@ fn build(
             entry,
             arg,
             messages: layout.messages,
+            alt_top: layout.alt_top,
         });
     }
 

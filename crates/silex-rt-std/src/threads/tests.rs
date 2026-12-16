@@ -11,7 +11,8 @@ fn a_slot_has_its_guard_then_stack_block_and_messages() {
     assert_eq!(l.block, l.stack_top);
     assert_eq!(l.messages, l.block + PAGE);
     assert_eq!(l.message_page, 65);
-    assert_eq!(l.pages, 66);
+    assert_eq!(l.pages, 66 + ALT_PAGES);
+    assert_eq!(l.alt_top, l.messages + (1 + ALT_PAGES) * PAGE);
     assert_eq!(l.stack_top % 16, 0);
     // Rien ne déborde sur la place suivante.
     assert!(l.mapped + l.pages * PAGE <= l.guard + SLOT_BYTES);
@@ -20,7 +21,7 @@ fn a_slot_has_its_guard_then_stack_block_and_messages() {
 #[test]
 fn sizes_are_rounded_up_and_never_zero() {
     let l = Layout::new(0, 0, 0).unwrap();
-    assert_eq!((l.pages, l.message_page), (3, 2));
+    assert_eq!((l.pages, l.message_page), (3 + ALT_PAGES, 2));
     let l = Layout::new(0, PAGE + 1, 2 * PAGE + 1).unwrap();
     assert_eq!(l.stack_top - l.mapped, 2 * PAGE);
     assert_eq!(l.messages - l.block, 3 * PAGE);
@@ -140,4 +141,17 @@ fn when_only_too_small_projections_are_left_one_is_taken_anyway() {
     // Le demandeur rendra la petite projection avant d'en faire une.
     let mut o = slots.claim_for(100).unwrap();
     assert_eq!(o.held().pages, 4);
+}
+
+#[test]
+fn guard_pages_are_recognised() {
+    assert_eq!(guard_slot(SLOT_BASE), Some(0));
+    assert_eq!(guard_slot(SLOT_BASE + PAGE - 1), Some(0));
+    assert_eq!(guard_slot(SLOT_BASE + PAGE), None);
+    let l = Layout::new(7, 4096, 0).unwrap();
+    assert_eq!(guard_slot(l.guard + 8), Some(7));
+    assert_eq!(guard_slot(l.mapped), None);
+    assert_eq!(guard_slot(SLOT_BASE - 1), None);
+    assert_eq!(guard_slot(SLOT_BASE + SLOTS as u64 * SLOT_BYTES), None);
+    assert_eq!(guard_slot(u64::MAX), None);
 }

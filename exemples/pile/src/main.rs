@@ -1,15 +1,16 @@
 //! Programme `std` pour Silex dont un fil déborde de sa pile.
 //!
 //! La pile de chaque fil a sous elle une page de garde jamais projetée :
-//! la récursion sans fin y fait une faute de page, et le noyau termine le
-//! processus (cause `Fault`) au lieu de laisser la pile écraser la mémoire
-//! voisine. `std` n'a pas encore de gestionnaire de faute (aucun moyen
-//! pour un processus d'apprendre sa propre faute) : pas de ligne
-//! `has overflowed its stack`.
+//! la récursion sans fin y fait une faute de page, qui arrête le
+//! fil au lieu de laisser la pile écraser la mémoire voisine. Le relais de
+//! faute du fil (appel 32 de Basalte, sur sa pile de secours) reconnaît la
+//! garde, écrit `thread '<unknown>' has overflowed its stack` et `fatal
+//! runtime error: stack overflow, aborting`, puis le processus finit comme
+//! un `abort`.
 //!
-//! Le scénario `std-pile` attend `std: overflowing a thread's stack`, puis
-//! `init: check std failed`, et refuse `std: survived the overflow` et toute
-//! panique.
+//! Le scénario `std-pile` attend `std: overflowing a thread's stack`, les
+//! deux lignes du relais, puis `init: check std failed`, et refuse
+//! `std: survived the overflow` et toute panique.
 
 use std::hint::black_box;
 use std::thread;

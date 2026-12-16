@@ -5,14 +5,15 @@
 //! [`SLOT_BASE`], loin du tas (512 Gio). Dans sa place, de bas en haut :
 //!
 //! ```text
-//! | garde | pile ………………… | bloc des variables locales | messages | (vide)
-//!   1 page   (vers le bas)    Template::block_size        1 page
+//! | garde | pile ………… | bloc des variables locales | messages | secours | (vide)
+//!   1 page  (vers le bas)  Template::block_size        1 page    4 pages
 //! ```
 //!
 //! La page de garde n'est jamais projetée : une pile qui déborde y fait une
 //! faute (le noyau termine le processus, cause `Fault`) au lieu d'écraser
-//! la place voisine. Le reste de la place, au-dessus, n'est pas projeté non
-//! plus. La pile, le bloc et le tampon de messages du fil sont une seule
+//! la place voisine ; le relais de faute du fil (`thread_set_fault_handler`)
+//! la reconnaît, sur sa pile de secours, et écrit le débordement. Le reste
+//! de la place, au-dessus, n'est pas projeté non plus. La pile, le bloc et le tampon de messages du fil sont une seule
 //! `Memory`, projetée d'un tenant juste au-dessus de la garde.
 //!
 //! Une place libre garde la projection de son dernier fil, réemployée
@@ -34,6 +35,9 @@ pub const SLOT_BASE: u64 = 1 << 40;
 pub const SLOT_BYTES: u64 = 64 << 20;
 /// Nombre de places, donc de fils vivants (le fil initial en plus).
 pub const SLOTS: usize = 64;
+
+/// Pages de la pile de secours du relais de faute.
+pub const ALT_PAGES: u64 = 4;
 
 /// Octets réservés au sommet de la pile pour ce que le fil reçoit à son
 /// départ (alignés sur 16, comme la pile l'exige).
@@ -57,6 +61,8 @@ pub struct Layout {
     pub messages: u64,
     /// Rang de cette page dans la `Memory`.
     pub message_page: u64,
+    /// Sommet de la pile de secours (exclu), au-dessus des messages.
+    pub alt_top: u64,
 }
 
 fn pages_for(bytes: u64) -> Option<u64> {
@@ -76,7 +82,7 @@ impl Layout {
         let stack_pages = pages_for(stack_bytes)?.max(1);
         let block_pages = pages_for(block_bytes)?.max(1);
         let message_page = stack_pages.checked_add(block_pages)?;
-        let pages = message_page.checked_add(1)?;
+        let pages = message_page.checked_add(1)?.checked_add(ALT_PAGES)?;
         // La garde, puis la projection : tout doit tenir dans la place.
         if pages.checked_add(1)?.checked_mul(PAGE)? > SLOT_BYTES {
             return None;
@@ -92,6 +98,7 @@ impl Layout {
             block: stack_top,
             messages: at(message_page)?,
             message_page,
+            alt_top: at(pages)?,
         })
     }
 
@@ -102,7 +109,10 @@ impl Layout {
     #[must_use]
     pub fn reuse(slot: usize, pages: u64, block_bytes: u64) -> Option<Self> {
         let block_pages = pages_for(block_bytes)?.max(1);
-        let stack_pages = pages.checked_sub(block_pages)?.checked_sub(1)?;
+        let stack_pages = pages
+            .checked_sub(block_pages)?
+            .checked_sub(1)?
+            .checked_sub(ALT_PAGES)?;
         if stack_pages == 0 {
             return None;
         }
@@ -117,8 +127,17 @@ impl Layout {
         (SLOT_BYTES / PAGE)
             .saturating_sub(block_pages)
             .saturating_sub(2)
+            .saturating_sub(ALT_PAGES)
             .saturating_mul(PAGE)
     }
+}
+
+/// La place dont `address` est dans la page de garde, s'il y en a une.
+#[must_use]
+pub fn guard_slot(address: u64) -> Option<usize> {
+    let offset = address.checked_sub(SLOT_BASE)?;
+    let slot = usize::try_from(offset / SLOT_BYTES).ok()?;
+    (slot < SLOTS && offset % SLOT_BYTES < PAGE).then_some(slot)
 }
 
 /// Ce que le démontage d'un fil doit rendre au noyau.

@@ -1,0 +1,27 @@
+# Scénario `std-process` : un programme `std` lance `std-enfant` (dans
+# l'image de démarrage, absent de ce manifeste) par
+# `std::process::Command` : arguments, environnement, dossier courant,
+# tuyaux, code de sortie, faute et débordement de l'enfant, mise à mort.
+#
+# Le parent tient l'image de démarrage (pour y trouver l'enfant), le
+# journal et le service de fichiers, qu'il donne à chaque enfant ; les
+# enfants sont pris sur son quota (16 Mio chacun, deux au plus en même
+# temps).
+[system]
+reserve = 128M
+
+[fs]
+source = boot:ardoised
+caps = [receive, log]
+quota = 24M
+priority = service
+restart = 5/30s
+
+[std]
+source = boot:std-process
+after = [fs]
+caps = [endpoint:fs, log, boot-image]
+quota = 64M
+priority = service
+restart = never
+role = check

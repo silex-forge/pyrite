@@ -1,0 +1,1292 @@
+diff --git a/std/src/os/mod.rs b/std/src/os/mod.rs
+index 7637440..e3a3bf3 100644
+--- a/std/src/os/mod.rs
++++ b/std/src/os/mod.rs
+@@ -171,6 +171,8 @@ pub mod redox;
+ pub mod rtems;
+ #[cfg(target_os = "solaris")]
+ pub mod solaris;
++#[cfg(target_os = "silex")]
++pub mod silex;
+ #[cfg(target_os = "solid_asp3")]
+ pub mod solid;
+ #[cfg(target_os = "trusty")]
+diff --git a/std/src/os/silex.rs b/std/src/os/silex.rs
+new file mode 100644
+index 0000000..88b76a5
+--- /dev/null
++++ b/std/src/os/silex.rs
+@@ -0,0 +1,105 @@
++//! Ce que Silex ajoute à `std` : les poignées du noyau Basalte et les
++//! capacités qu'un programme donne à ceux qu'il lance.
++//!
++//! Une poignée est un nombre propre au processus ; les droits sont ceux de
++//! Basalte (`READ` = 1, `WRITE` = 2, `EXECUTE` = 4, `MAP` = 8, `SEND` =
++//! 16, `RECEIVE` = 32, `DUPLICATE` = 64, `TRANSFER` = 128, `MANAGE` =
++//! 256). Un enfant ne reçoit que les poignées qu'on lui donne, jamais plus
++//! de droits que le parent n'en tient (le noyau refuse).
++
++#![unstable(feature = "silex_ext", issue = "none")]
++
++pub mod io {
++    //! Poignées du noyau.
++
++    /// Une poignée du noyau, propre à ce processus.
++    #[unstable(feature = "silex_ext", issue = "none")]
++    pub type RawHandle = u64;
++
++    /// Ce qui a une poignée du noyau.
++    #[unstable(feature = "silex_ext", issue = "none")]
++    pub trait AsRawHandle {
++        /// La poignée, qui reste à `self`.
++        fn as_raw_handle(&self) -> RawHandle;
++    }
++
++    #[unstable(feature = "silex_ext", issue = "none")]
++    impl AsRawHandle for crate::process::Child {
++        /// La poignée du processus enfant (droit `MANAGE`).
++        fn as_raw_handle(&self) -> RawHandle {
++            crate::sys::AsInner::as_inner(self).handle()
++        }
++    }
++}
++
++pub mod env {
++    //! Le bloc de lancement.
++
++    use super::io::RawHandle;
++
++    /// La poignée que le lanceur a donnée sous le nom `name`, s'il l'a
++    /// fait. Aucun appel au noyau.
++    #[unstable(feature = "silex_ext", issue = "none")]
++    pub fn named_handle(name: &str) -> Option<RawHandle> {
++        silex_rt_std::sys::named_handle(name)
++    }
++}
++
++pub mod process {
++    //! Lancer avec des capacités.
++
++    use super::io::RawHandle;
++    use crate::sys::{AsInner, AsInnerMut};
++
++    /// Ce que `Command` a de plus sur Silex.
++    #[unstable(feature = "silex_ext", issue = "none")]
++    pub trait CommandExt {
++        /// Donne à l'enfant la poignée `handle` de ce processus, sous le
++        /// nom `name` (1 à 31 octets ASCII visibles), avec les droits
++        /// `rights` (au plus ceux que ce processus tient).
++        fn grant(&mut self, name: &str, handle: RawHandle, rights: u64) -> &mut Self;
++
++        /// Quota de mémoire de l'enfant, en octets, pris sur celui de ce
++        /// processus (16 Mio par défaut).
++        fn quota(&mut self, bytes: u64) -> &mut Self;
++    }
++
++    #[unstable(feature = "silex_ext", issue = "none")]
++    impl CommandExt for crate::process::Command {
++        fn grant(&mut self, name: &str, handle: RawHandle, rights: u64) -> &mut Self {
++            self.as_inner_mut().grant(crate::sys::process::ExtraGrant {
++                name: name.into(),
++                handle,
++                rights,
++            });
++            self
++        }
++
++        fn quota(&mut self, bytes: u64) -> &mut Self {
++            self.as_inner_mut().quota(bytes);
++            self
++        }
++    }
++
++    /// Ce que `ExitStatus` a de plus sur Silex.
++    #[unstable(feature = "silex_ext", issue = "none")]
++    pub trait ExitStatusExt {
++        /// Vecteur et adresse de la faute dont l'enfant est mort (14 :
++        /// faute de page), s'il est mort d'une faute.
++        fn fault(&self) -> Option<(u8, u64)>;
++
++        /// Vrai si l'enfant a été tué (`Child::kill`, ou son parent).
++        fn killed(&self) -> bool;
++    }
++
++    #[unstable(feature = "silex_ext", issue = "none")]
++    impl ExitStatusExt for crate::process::ExitStatus {
++        fn fault(&self) -> Option<(u8, u64)> {
++            self.as_inner().fault()
++        }
++
++        fn killed(&self) -> bool {
++            self.as_inner().killed()
++        }
++    }
++}
+diff --git a/std/src/sys/args/mod.rs b/std/src/sys/args/mod.rs
+index 5424d40..e44ac3b 100644
+--- a/std/src/sys/args/mod.rs
++++ b/std/src/sys/args/mod.rs
+@@ -7,6 +7,7 @@
+     target_family = "windows",
+     target_os = "hermit",
+     target_os = "motor",
++    target_os = "silex",
+     target_os = "uefi",
+     target_os = "wasi",
+     target_os = "xous",
+@@ -37,6 +38,10 @@ cfg_select! {
+         mod uefi;
+         pub use uefi::*;
+     }
++    target_os = "silex" => {
++        mod silex;
++        pub use silex::*;
++    }
+     all(target_os = "wasi", target_env = "p1") => {
+         mod wasip1;
+         pub use wasip1::*;
+diff --git a/std/src/sys/args/silex.rs b/std/src/sys/args/silex.rs
+new file mode 100644
+index 0000000..ae2b772
+--- /dev/null
++++ b/std/src/sys/args/silex.rs
+@@ -0,0 +1,11 @@
++//! Silex : les arguments viennent du bloc de lancement que le lanceur a
++//! écrit (`basalte_sys::spawn`), lu par `silex_rt_std::sys::start` ; le
++//! premier est le nom du programme. Un service lancé par `init` n'en a
++//! aucun. Aucun appel au noyau.
++
++pub use super::common::Args;
++use crate::ffi::OsString;
++
++pub fn args() -> Args {
++    Args::new(silex_rt_std::sys::args().map(OsString::from).collect())
++}
+diff --git a/std/src/sys/env/silex.rs b/std/src/sys/env/silex.rs
+index acbb071..6627d95 100644
+--- a/std/src/sys/env/silex.rs
++++ b/std/src/sys/env/silex.rs
+@@ -1,25 +1,41 @@
+-//! Silex : environnement vide, en lecture seule.
+-//!
+-//! Le bloc de démarrage de Silex, qui porterait l'environnement, n'existe
+-//! pas encore (jalon 3.1 de Silex) : `vars()` est vide, `var()` ne trouve
+-//! rien, et le modifier rend `Unsupported`. Aucun appel au noyau.
++//! Silex : l'environnement reçu au lancement (bloc de lancement, lu par
++//! `silex_rt_std::sys::start`), copié au premier usage dans une table
++//! propre au processus, que `set_var` et `remove_var` modifient. Un
++//! service lancé par `init` part d'un environnement vide. Aucun appel au
++//! noyau.
+ 
+ pub use super::common::Env;
++use crate::collections::HashMap;
+ use crate::ffi::{OsStr, OsString};
+ use crate::io;
++use crate::sync::Mutex;
++
++static ENV: Mutex<Option<HashMap<OsString, OsString>>> = Mutex::new(None);
++
++/// `f` sur la table, remplie au premier appel ; un verrou empoisonné (une
++/// panique pendant `f`) ne fait pas paniquer les suivants.
++fn with_env<R>(f: impl FnOnce(&mut HashMap<OsString, OsString>) -> R) -> R {
++    let mut guard = ENV.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
++    let map = guard.get_or_insert_with(|| {
++        silex_rt_std::sys::env().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect()
++    });
++    f(map)
++}
+ 
+ pub fn env() -> Env {
+-    Env::new(Vec::new())
++    Env::new(with_env(|map| map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()))
+ }
+ 
+-pub fn getenv(_: &OsStr) -> Option<OsString> {
+-    None
++pub fn getenv(k: &OsStr) -> Option<OsString> {
++    with_env(|map| map.get(k).cloned())
+ }
+ 
+-pub unsafe fn setenv(_: &OsStr, _: &OsStr) -> io::Result<()> {
+-    Err(io::const_error!(io::ErrorKind::Unsupported, "cannot set env vars on Silex yet"))
++pub unsafe fn setenv(k: &OsStr, v: &OsStr) -> io::Result<()> {
++    with_env(|map| map.insert(k.to_owned(), v.to_owned()));
++    Ok(())
+ }
+ 
+-pub unsafe fn unsetenv(_: &OsStr) -> io::Result<()> {
+-    Err(io::const_error!(io::ErrorKind::Unsupported, "cannot unset env vars on Silex yet"))
++pub unsafe fn unsetenv(k: &OsStr) -> io::Result<()> {
++    with_env(|map| map.remove(k));
++    Ok(())
+ }
+diff --git a/std/src/sys/fs/silex.rs b/std/src/sys/fs/silex.rs
+index b6717d2..f05eec3 100644
+--- a/std/src/sys/fs/silex.rs
++++ b/std/src/sys/fs/silex.rs
+@@ -60,8 +60,14 @@ fn files() -> io::Result<Files<KernelLink>> {
+     silex_rt_std::sys::files().map_err(error)
+ }
+ 
+-fn path_bytes(path: &Path) -> &[u8] {
+-    path.as_os_str().as_encoded_bytes()
++/// Le chemin tel que le service le veut : absolu, un chemin relatif étant
++/// pris depuis le dossier courant (`std::env::current_dir`).
++fn path_bytes(path: &Path) -> crate::borrow::Cow<'_, [u8]> {
++    if path.is_absolute() {
++        return crate::borrow::Cow::Borrowed(path.as_os_str().as_encoded_bytes());
++    }
++    let cwd = crate::sys::paths::getcwd().unwrap_or_else(|_| "/".into());
++    crate::borrow::Cow::Owned(cwd.join(path).into_os_string().into_encoded_bytes())
+ }
+ 
+ /// Ferme `handle`, sans rien en rendre (fin d'un `File` ou d'un
+@@ -292,7 +298,7 @@ impl File {
+         if !opts.read {
+             return Err(io::const_error!(io::ErrorKind::InvalidInput, "no access mode given"));
+         }
+-        let (handle, _) = files()?.open_file(path_bytes(path)).map_err(error)?;
++        let (handle, _) = files()?.open_file(&path_bytes(path)).map_err(error)?;
+         Ok(File { handle, position: AtomicU64::new(0) })
+     }
+ 
+@@ -434,7 +440,7 @@ impl fmt::Debug for File {
+ }
+ 
+ pub fn readdir(p: &Path) -> io::Result<ReadDir> {
+-    let dir = files()?.open_dir(path_bytes(p)).map_err(error)?;
++    let dir = files()?.open_dir(&path_bytes(p)).map_err(error)?;
+     Ok(ReadDir { dir, root: p.to_path_buf(), after: Vec::new(), done: false })
+ }
+ 
+@@ -467,7 +473,7 @@ pub fn remove_dir_all(_path: &Path) -> io::Result<()> {
+ }
+ 
+ pub fn exists(path: &Path) -> io::Result<bool> {
+-    match files()?.stat_path(path_bytes(path)) {
++    match files()?.stat_path(&path_bytes(path)) {
+         Ok(_) => Ok(true),
+         Err(FsError::NotFound) => Ok(false),
+         Err(e) => Err(error(e)),
+@@ -487,7 +493,7 @@ pub fn link(_src: &Path, _dst: &Path) -> io::Result<()> {
+ }
+ 
+ pub fn stat(p: &Path) -> io::Result<FileAttr> {
+-    let meta = files()?.stat_path(path_bytes(p)).map_err(error)?;
++    let meta = files()?.stat_path(&path_bytes(p)).map_err(error)?;
+     Ok(FileAttr { meta })
+ }
+ 
+@@ -498,7 +504,7 @@ pub fn lstat(p: &Path) -> io::Result<FileAttr> {
+ 
+ /// Le chemin absolu sans `.` ni `..`, s'il existe.
+ pub fn canonicalize(p: &Path) -> io::Result<PathBuf> {
+-    let resolved = silex_rt_std::fs::resolve(path_bytes(p)).map_err(error)?;
++    let resolved = silex_rt_std::fs::resolve(&path_bytes(p)).map_err(error)?;
+     stat(p)?;
+     let mut out = Vec::with_capacity(resolved.as_bytes().len() + 1);
+     out.push(b'/');
+diff --git a/std/src/sys/pal/silex/mod.rs b/std/src/sys/pal/silex/mod.rs
+index b0fbb7c..3618202 100644
+--- a/std/src/sys/pal/silex/mod.rs
++++ b/std/src/sys/pal/silex/mod.rs
+@@ -3,8 +3,9 @@
+ //! Tout appel au noyau passe par `silex_rt_std::sys`, qui dit pour chacun
+ //! la capacité employée ; ce module n'en fait aucun lui-même.
+ //!
+-//! Chemin d'un programme : `init` lance le service à `_start` avec le mot
+-//! de départ en `rdi` → [`silex_start`] lit le bloc de départ → `main`
++//! Chemin d'un programme : `init` (un service) ou un autre programme
++//! (`std::process::Command`) le lance à `_start` avec le mot de départ en
++//! `rdi` → [`silex_start`] lit les blocs de départ et de lancement → `main`
+ //! (engendré par `rustc`, qui appelle `lang_start`) → `exit` avec le code
+ //! rendu.
+ 
+@@ -56,22 +57,33 @@ core::arch::global_asm!(
+ #[cfg(not(test))]
+ extern "C" fn silex_start(word: u64) -> ! {
+     // SAFETY: appelé une seule fois, par `_start`, avec le mot de départ
+-    // qu'`init` a mis en `rdi` ; c'est le premier appel à
+-    // `silex_rt_std::sys`.
+-    unsafe { silex_rt_std::sys::start(word) };
++    // que le lanceur (`init` ou un autre programme) a mis en `rdi` ; c'est
++    // le premier appel à `silex_rt_std::sys`.
++    unsafe { silex_rt_std::sys::start(word, current_thread_name) };
+     unwind::set_custom_eh_frame_finder(&eh_unwinding::EH_FRAME_SETTINGS).ok();
+ 
+     unsafe extern "C" {
+         fn main(argc: i32, argv: *const *const u8) -> i32;
+     }
+     // SAFETY: `main` est le point d'entrée C qu'engendre `rustc` pour le
+-    // programme ; sans arguments (le bloc de démarrage de Silex qui les
+-    // porterait n'existe pas encore), `argc` vaut 0 et `argv` est nul,
+-    // ce que `sys::args` ne lit pas.
++    // programme ; `argc` vaut 0 et `argv` est nul, ce que `sys::args` ne
++    // lit pas (les arguments viennent du bloc de lancement).
+     let code = unsafe { main(0, crate::ptr::null()) };
+     silex_rt_std::sys::exit(code)
+ }
+ 
++/// Nom du fil courant pour le relais de faute de `silex_rt_std` (« thread
++/// '<nom>' has overflowed its stack ») : copié dans `buf`, longueur
++/// rendue. Aucun appel au noyau.
++fn current_thread_name(buf: &mut [u8]) -> usize {
++    crate::thread::with_current_name(|name| {
++        let name = name.unwrap_or("<unknown>").as_bytes();
++        let len = name.len().min(buf.len());
++        buf[..len].copy_from_slice(&name[..len]);
++        len
++    })
++}
++
+ // SAFETY: must be called only once during runtime initialization.
+ // NOTE: le bloc de départ est déjà lu par `silex_start`.
+ pub unsafe fn init(_argc: isize, _argv: *const *const u8, _sigpipe: u8) {}
+diff --git a/std/src/sys/paths/mod.rs b/std/src/sys/paths/mod.rs
+index 8880a83..b5a4395 100644
+--- a/std/src/sys/paths/mod.rs
++++ b/std/src/sys/paths/mod.rs
+@@ -47,6 +47,11 @@ cfg_select! {
+         mod windows;
+         use windows as imp;
+     }
++    target_os = "silex" => {
++        mod unsupported;
++        mod silex;
++        use silex as imp;
++    }
+     _ => {
+         mod unsupported;
+         use unsupported as imp;
+diff --git a/std/src/sys/paths/silex.rs b/std/src/sys/paths/silex.rs
+new file mode 100644
+index 0000000..ea88ab4
+--- /dev/null
++++ b/std/src/sys/paths/silex.rs
+@@ -0,0 +1,33 @@
++//! Silex : le dossier courant, reçu au lancement (bloc de lancement ; `/`
++//! pour un service lancé par `init`), gardé par le processus ; `chdir`
++//! vérifie auprès du service de fichiers que la cible est un dossier. Les
++//! chemins relatifs de `std::fs` partent de lui. Le reste n'existe pas sur
++//! Silex (pas de `PATH`, de dossier personnel ni de dossier temporaire).
++
++pub use super::unsupported::{
++    JoinPathsError, SplitPaths, current_exe, home_dir, join_paths, split_paths, temp_dir,
++};
++use crate::io;
++use crate::path::{Path, PathBuf};
++use crate::sync::Mutex;
++
++static CWD: Mutex<Option<PathBuf>> = Mutex::new(None);
++
++fn with_cwd<R>(f: impl FnOnce(&mut PathBuf) -> R) -> R {
++    let mut guard = CWD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
++    f(guard.get_or_insert_with(|| PathBuf::from(silex_rt_std::sys::cwd())))
++}
++
++pub fn getcwd() -> io::Result<PathBuf> {
++    Ok(with_cwd(|cwd| cwd.clone()))
++}
++
++/// Capacité : celle de `std::fs::metadata` (le service de fichiers).
++pub fn chdir(p: &Path) -> io::Result<()> {
++    let target = with_cwd(|cwd| cwd.join(p));
++    if !crate::fs::metadata(&target)?.is_dir() {
++        return Err(io::const_error!(io::ErrorKind::NotADirectory, "not a directory"));
++    }
++    with_cwd(|cwd| *cwd = target);
++    Ok(())
++}
+diff --git a/std/src/sys/pipe/mod.rs b/std/src/sys/pipe/mod.rs
+index 8522896..96ed575 100644
+--- a/std/src/sys/pipe/mod.rs
++++ b/std/src/sys/pipe/mod.rs
+@@ -13,6 +13,10 @@ cfg_select! {
+         mod motor;
+         pub use motor::{Pipe, pipe};
+     }
++    target_os = "silex" => {
++        mod silex;
++        pub use silex::{Pipe, pipe};
++    }
+     _ => {
+         mod unsupported;
+         pub use unsupported::{Pipe, pipe};
+diff --git a/std/src/sys/pipe/silex.rs b/std/src/sys/pipe/silex.rs
+new file mode 100644
+index 0000000..1fe7ec8
+--- /dev/null
++++ b/std/src/sys/pipe/silex.rs
+@@ -0,0 +1,69 @@
++//! Silex : le bout qu'un parent garde d'un tuyau vers un enfant
++//! (`Stdio::piped()`) — un anneau en mémoire partagée et deux
++//! notifications (`silex_rt_std::sys::PipeEnd`, qui dit les capacités de
++//! chaque appel). Le bout voit la mort de l'enfant : une lecture rend
++//! alors la fin de fichier après les données, une écriture `BrokenPipe`.
++//!
++//! `std::io::pipe()` (un tuyau dans un seul processus) n'est pas pris en
++//! charge : rend `Unsupported`.
++
++use crate::fmt;
++use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut};
++use crate::sys::unsupported;
++
++pub struct Pipe(pub(crate) silex_rt_std::sys::PipeEnd);
++
++pub fn pipe() -> io::Result<(Pipe, Pipe)> {
++    unsupported()
++}
++
++impl Pipe {
++    pub fn try_clone(&self) -> io::Result<Self> {
++        unsupported()
++    }
++
++    pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
++        Ok(self.0.read(buf))
++    }
++
++    pub fn read_buf(&self, cursor: BorrowedCursor<'_>) -> io::Result<()> {
++        io::default_read_buf(|buf| self.read(buf), cursor)
++    }
++
++    pub fn read_vectored(&self, bufs: &mut [IoSliceMut<'_>]) -> io::Result<usize> {
++        io::default_read_vectored(|buf| self.read(buf), bufs)
++    }
++
++    pub fn is_read_vectored(&self) -> bool {
++        false
++    }
++
++    pub fn read_to_end(&self, buf: &mut Vec<u8>) -> io::Result<usize> {
++        let start = buf.len();
++        let mut chunk = [0u8; 4096];
++        loop {
++            match self.read(&mut chunk)? {
++                0 => return Ok(buf.len() - start),
++                n => buf.extend_from_slice(&chunk[..n]),
++            }
++        }
++    }
++
++    pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
++        self.0.write(buf).map_err(|_| io::ErrorKind::BrokenPipe.into())
++    }
++
++    pub fn write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
++        io::default_write_vectored(|buf| self.write(buf), bufs)
++    }
++
++    pub fn is_write_vectored(&self) -> bool {
++        false
++    }
++}
++
++impl fmt::Debug for Pipe {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("Pipe").finish_non_exhaustive()
++    }
++}
+diff --git a/std/src/sys/process/mod.rs b/std/src/sys/process/mod.rs
+index d8e0fd4..ae5f035 100644
+--- a/std/src/sys/process/mod.rs
++++ b/std/src/sys/process/mod.rs
+@@ -16,8 +16,6 @@ cfg_select! {
+         use motor as imp;
+     }
+     target_os = "silex" => {
+-        #[expect(dead_code)]
+-        mod unsupported;
+         mod silex;
+         use silex as imp;
+     }
+@@ -39,6 +37,8 @@ pub use imp::{
+     ChildPipe, Command, CommandArgs, EnvKey, ExitCode, ExitStatus, ExitStatusError, Process, Stdio,
+     getpid, read_output,
+ };
++#[cfg(target_os = "silex")]
++pub use imp::ExtraGrant;
+ 
+ #[cfg(any(
+     all(
+@@ -51,7 +51,8 @@ pub use imp::{
+         ))
+     ),
+     target_os = "windows",
+-    target_os = "motor"
++    target_os = "motor",
++    target_os = "silex"
+ ))]
+ pub fn output(cmd: &mut Command) -> crate::io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+     let (mut process, mut pipes) = cmd.spawn(Stdio::MakePipe, false)?;
+@@ -89,6 +90,7 @@ pub fn output(cmd: &mut Command) -> crate::io::Result<(ExitStatus, Vec<u8>, Vec<
+         ))
+     ),
+     target_os = "windows",
+-    target_os = "motor"
++    target_os = "motor",
++    target_os = "silex"
+ )))]
+ pub use imp::output;
+diff --git a/std/src/sys/process/silex.rs b/std/src/sys/process/silex.rs
+index db92e97..8702abc 100644
+--- a/std/src/sys/process/silex.rs
++++ b/std/src/sys/process/silex.rs
+@@ -1,13 +1,635 @@
+-//! Silex : aucun lancement de processus avant le jalon 4.4 (`Unsupported`,
+-//! variante générique), et pas de numéro de processus : Basalte ne nomme
+-//! pas un processus pour lui-même, et le bloc de démarrage de Silex qui le
+-//! porterait n'existe pas encore. `process::id()` rend 0, sans panique.
++//! Silex : `std::process::Command` sur le chargeur de Basalte
++//! (`silex_rt_std::sys::spawn`, qui dit les capacités de chaque appel).
++//!
++//! - Le programme : un nom sans `/` est cherché dans l'image de démarrage
++//!   (capacité `boot-image`, ou poignée nommée `boot`) ; un chemin est lu
++//!   par `std::fs` (service de fichiers).
++//! - L'enfant reçoit arguments, environnement et dossier courant par son
++//!   bloc de lancement, et, sous leur nom, les seules poignées que le
++//!   parent lui donne : `log` et `fs` s'il les a, les tuyaux de ses flux
++//!   (`stdout`, `stdout.data`, `stdout.room`…), et celles de
++//!   `std::os::silex::process::CommandExt::grant`.
++//! - Son quota (16 Mio par défaut, `CommandExt::quota`) est pris sur
++//!   celui du parent et lui revient à sa fin.
++//! - `Stdio::inherit()` : l'enfant écrit au journal du parent si le
++//!   parent peut le lui donner (droit `DUPLICATE`, que `init` ne donne pas
++//!   aujourd'hui) ; sinon, ou si la sortie du parent est elle-même un
++//!   tuyau, le parent relaie la sortie de l'enfant par un tuyau et un fil
++//!   (deux écrivains ne partagent jamais un anneau). Son entrée est vide.
++//!   `Stdio::null()` : sa sortie ne va nulle part. Un fichier ou le tuyau
++//!   d'un autre enfant comme flux : `Unsupported`.
++//! - La fin : code de sortie, faute (vecteur et adresse, par
++//!   `std::os::silex::process::ExitStatusExt`) ou mise à mort.
+ 
+-pub use super::unsupported::{
+-    ChildPipe, Command, CommandArgs, EnvKey, ExitCode, ExitStatus, ExitStatusError, Process, Stdio,
+-    output, read_output,
+-};
++use super::env::{CommandEnv, CommandEnvs};
++pub use crate::ffi::OsString as EnvKey;
++use crate::ffi::{OsStr, OsString};
++use crate::num::NonZero;
++use crate::path::Path;
++use crate::process::StdioPipes;
++use crate::sync::Mutex;
++use crate::sys::fs::File;
++use crate::sys::pipe::Pipe;
++use crate::{fmt, io};
++use silex_rt_std::sys::spawn::{self as rt, Ending, Request, SpawnError, Spawned};
++use silex_rt_std::sys::{PipeEnd, Stream};
+ 
++/// Quota d'un enfant par défaut.
++pub const DEFAULT_QUOTA_BYTES: u64 = 16 << 20;
++
++const PAGE: u64 = 4096;
++
++/// Droits (`basalte_abi::Rights`) donnés sur un bout de tuyau.
++const READ: u64 = 1;
++const WRITE: u64 = 2;
++const MAP: u64 = 8;
++const SEND: u64 = 16;
++const RECEIVE: u64 = 32;
++
++/// Une poignée donnée à l'enfant par `CommandExt::grant`.
++#[derive(Debug, Clone)]
++pub struct ExtraGrant {
++    pub name: String,
++    pub handle: u64,
++    pub rights: u64,
++}
++
++////////////////////////////////////////////////////////////////////////////////
++// Command
++////////////////////////////////////////////////////////////////////////////////
++
++pub struct Command {
++    program: OsString,
++    args: Vec<OsString>,
++    env: CommandEnv,
++
++    cwd: Option<OsString>,
++    stdin: Option<Stdio>,
++    stdout: Option<Stdio>,
++    stderr: Option<Stdio>,
++    grants: Vec<ExtraGrant>,
++    quota: u64,
++}
++
++#[derive(Debug)]
++pub enum Stdio {
++    Inherit,
++    Null,
++    MakePipe,
++    ParentStdout,
++    ParentStderr,
++    /// Un fichier ou le tuyau d'un autre enfant : pas pris en charge.
++    #[allow(dead_code)] // This variant exists only for the Debug impl
++    InheritFile(File),
++    #[allow(dead_code)]
++    OtherPipe(Pipe),
++}
++
++/// Ce qu'un flux devient chez l'enfant.
++enum Wiring {
++    /// Rien à donner : journal (sortie) ou entrée vide.
++    Nothing,
++    /// Un tuyau : le parent garde ce bout.
++    Pipe(PipeEnd),
++    /// Fermé : une notification donnée sous le nom `<flux>.null`.
++    Null(u64),
++    /// Hérité sans journal partageable : un tuyau que le parent relaie
++    /// vers sa propre sortie.
++    Relay(PipeEnd, Stream),
++}
++
++impl Wiring {
++    /// `stdio` pour le flux de l'enfant ; `child_reads` : l'enfant lit ce
++    /// flux (`stdin`), le parent écrit.
++    fn new(stdio: &Stdio, child_reads: bool, own: Stream) -> io::Result<Wiring> {
++        let inherited = |stream: Stream| {
++            if child_reads || silex_rt_std::sys::child_can_share(stream) {
++                Ok(Wiring::Nothing)
++            } else {
++                PipeEnd::create(false).map(|end| Wiring::Relay(end, stream)).map_err(pipe_error)
++            }
++        };
++        match stdio {
++            Stdio::Inherit => inherited(own),
++            Stdio::ParentStdout => inherited(Stream::Out),
++            Stdio::ParentStderr => inherited(Stream::Err),
++            Stdio::Null if child_reads => Ok(Wiring::Nothing),
++            Stdio::Null => silex_rt_std::sys::spawn::null_marker().map(Wiring::Null).map_err(kernel),
++            Stdio::MakePipe => PipeEnd::create(child_reads).map(Wiring::Pipe).map_err(pipe_error),
++            Stdio::InheritFile(_) | Stdio::OtherPipe(_) => Err(io::const_error!(
++                io::ErrorKind::Unsupported,
++                "only inherit, null and piped are supported for a child's stdio on Silex",
++            )),
++        }
++    }
++}
++
++fn kernel(_: silex_rt_std::sys::KernelError) -> io::Error {
++    io::const_error!(io::ErrorKind::Other, "the kernel refused")
++}
++
++fn pipe_error(e: silex_rt_std::sys::PipeError) -> io::Error {
++    match e {
++        silex_rt_std::sys::PipeError::Broken => io::ErrorKind::BrokenPipe.into(),
++        silex_rt_std::sys::PipeError::TooMany => {
++            io::const_error!(io::ErrorKind::QuotaExceeded, "too many pipes in this process")
++        }
++        silex_rt_std::sys::PipeError::Kernel(_) => {
++            io::const_error!(io::ErrorKind::OutOfMemory, "the kernel refused a pipe")
++        }
++    }
++}
++
++fn spawn_error(e: SpawnError) -> io::Error {
++    match e {
++        SpawnError::Loader(b"elf") => {
++            io::const_error!(io::ErrorKind::InvalidData, "not a Silex executable")
++        }
++        SpawnError::Loader(b"process") => {
++            io::const_error!(io::ErrorKind::QuotaExceeded, "no quota left for the child")
++        }
++        SpawnError::Loader(b"grant") | SpawnError::Loader(b"grants") => {
++            io::const_error!(io::ErrorKind::PermissionDenied, "a handle could not be given")
++        }
++        SpawnError::Loader(_) => {
++            io::const_error!(io::ErrorKind::Other, "the loader refused the program")
++        }
++        SpawnError::Kernel(_) => io::const_error!(io::ErrorKind::Other, "the kernel refused"),
++    }
++}
++
++fn utf8(s: &OsStr) -> io::Result<&str> {
++    s.to_str().ok_or(io::const_error!(
++        io::ErrorKind::InvalidInput,
++        "arguments, environment and paths must be UTF-8 on Silex",
++    ))
++}
++
++/// Un seul lancement à la fois : le chargeur n'a qu'une fenêtre.
++static SPAWNING: Mutex<()> = Mutex::new(());
++
++impl Command {
++    pub fn new(program: &OsStr) -> Command {
++        Command {
++            program: program.to_owned(),
++            args: vec![program.to_owned()],
++            env: Default::default(),
++            cwd: None,
++            stdin: None,
++            stdout: None,
++            stderr: None,
++            grants: Vec::new(),
++            quota: DEFAULT_QUOTA_BYTES,
++        }
++    }
++
++    pub fn arg(&mut self, arg: &OsStr) {
++        self.args.push(arg.to_owned());
++    }
++
++    pub fn env_mut(&mut self) -> &mut CommandEnv {
++        &mut self.env
++    }
++
++    pub fn cwd(&mut self, dir: &OsStr) {
++        self.cwd = Some(dir.to_owned());
++    }
++
++    pub fn stdin(&mut self, stdin: Stdio) {
++        self.stdin = Some(stdin);
++    }
++
++    pub fn stdout(&mut self, stdout: Stdio) {
++        self.stdout = Some(stdout);
++    }
++
++    pub fn stderr(&mut self, stderr: Stdio) {
++        self.stderr = Some(stderr);
++    }
++
++    pub fn grant(&mut self, grant: ExtraGrant) {
++        self.grants.push(grant);
++    }
++
++    pub fn quota(&mut self, bytes: u64) {
++        self.quota = bytes;
++    }
++
++    pub fn get_program(&self) -> &OsStr {
++        &self.program
++    }
++
++    pub fn get_args(&self) -> CommandArgs<'_> {
++        let mut iter = self.args.iter();
++        iter.next();
++        CommandArgs { iter }
++    }
++
++    pub fn get_envs(&self) -> CommandEnvs<'_> {
++        self.env.iter()
++    }
++
++    pub fn get_env_clear(&self) -> bool {
++        self.env.does_clear()
++    }
++
++    pub fn get_current_dir(&self) -> Option<&Path> {
++        self.cwd.as_ref().map(|cs| Path::new(cs))
++    }
++
++    /// L'exécutable : dans l'image de démarrage pour un nom, par
++    /// `std::fs` pour un chemin.
++    fn image(&self) -> io::Result<crate::borrow::Cow<'static, [u8]>> {
++        let program = utf8(&self.program)?;
++        if program.contains('/') {
++            return crate::fs::read(program).map(crate::borrow::Cow::Owned);
++        }
++        rt::boot_program(program).map(crate::borrow::Cow::Borrowed).ok_or(io::const_error!(
++            io::ErrorKind::NotFound,
++            "no such program in the boot image",
++        ))
++    }
++
++    pub fn spawn(
++        &mut self,
++        default: Stdio,
++        needs_stdin: bool,
++    ) -> io::Result<(Process, StdioPipes)> {
++        let image = self.image()?;
++        let default_stdin = if needs_stdin { &default } else { &Stdio::Null };
++        let stdin = Wiring::new(self.stdin.as_ref().unwrap_or(default_stdin), true, Stream::Out)?;
++        let stdout = Wiring::new(self.stdout.as_ref().unwrap_or(&default), false, Stream::Out)?;
++        let stderr = Wiring::new(self.stderr.as_ref().unwrap_or(&default), false, Stream::Err)?;
++
++        let args = self.args.iter().map(|a| utf8(a)).collect::<io::Result<Vec<&str>>>()?;
++        let env_map = self.env.capture();
++        let env = env_map
++            .iter()
++            .map(|(k, v)| Ok((utf8(k)?, utf8(v)?)))
++            .collect::<io::Result<Vec<(&str, &str)>>>()?;
++        let cwd_buf = match &self.cwd {
++            Some(dir) => crate::env::current_dir()?.join(dir),
++            None => crate::env::current_dir()?,
++        };
++        let cwd = utf8(cwd_buf.as_os_str())?;
++
++        let mut names: Vec<(String, u64, u64)> = Vec::new();
++        for (name, handle, rights) in silex_rt_std::sys::inherited() {
++            if handle != 0 {
++                names.push((name.into(), handle, rights));
++            }
++        }
++        for (stream, wiring) in [("stdin", &stdin), ("stdout", &stdout), ("stderr", &stderr)] {
++            match wiring {
++                Wiring::Nothing => {}
++                Wiring::Null(marker) => names.push((format!("{stream}.null"), *marker, SEND)),
++                Wiring::Pipe(end) | Wiring::Relay(end, _) => {
++                    let (memory, data, room) = end.handles();
++                    names.push((stream.into(), memory, READ | WRITE | MAP));
++                    names.push((format!("{stream}.data"), data, SEND | RECEIVE));
++                    names.push((format!("{stream}.room"), room, SEND | RECEIVE));
++                }
++            }
++        }
++        for g in &self.grants {
++            names.push((g.name.clone(), g.handle, g.rights));
++        }
++        let grants: Vec<rt::Grant<'_>> = names
++            .iter()
++            .map(|(name, handle, rights)| rt::Grant {
++                name,
++                handle: *handle,
++                rights: *rights,
++            })
++            .collect();
++
++        let request = Request {
++            image: &image,
++            args: &args,
++            env: &env,
++            cwd,
++            grants: &grants,
++            quota_pages: self.quota.div_ceil(PAGE),
++        };
++        let spawned = {
++            let _guard = SPAWNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
++            // SAFETY: `SPAWNING` sérialise les lancements du processus.
++            unsafe { rt::spawn(&request) }
++        };
++        for wiring in [&stdin, &stdout, &stderr] {
++            if let Wiring::Null(marker) = wiring {
++                silex_rt_std::sys::spawn::close_handle(*marker);
++            }
++        }
++        let child = spawned.map_err(spawn_error)?;
++
++        let pipe = |wiring: Wiring| match wiring {
++            Wiring::Pipe(end) => {
++                end.watch(child.process);
++                Some(Pipe(end))
++            }
++            Wiring::Relay(end, stream) => {
++                end.watch(child.process);
++                relay(end, stream);
++                None
++            }
++            _ => None,
++        };
++        let pipes = StdioPipes { stdin: pipe(stdin), stdout: pipe(stdout), stderr: pipe(stderr) };
++        Ok((Process { child, status: None }, pipes))
++    }
++}
++
++/// Recopie ce que l'enfant écrit sur `end` vers la sortie `stream` de ce
++/// processus, par un fil détaché qui finit avec le tuyau (fin de
++/// l'enfant). Un fil refusé : la sortie de l'enfant est perdue (son
++/// écriture attend alors une place qui ne vient pas avant sa fin).
++fn relay(end: PipeEnd, stream: Stream) {
++    let copy = move || {
++        let mut chunk = [0u8; 1024];
++        loop {
++            let n = end.read(&mut chunk);
++            if n == 0 {
++                break;
++            }
++            let _ = match stream {
++                Stream::Out => io::Write::write_all(&mut io::stdout(), &chunk[..n]),
++                Stream::Err => io::Write::write_all(&mut io::stderr(), &chunk[..n]),
++            };
++        }
++        // Le reste d'une ligne sans saut part avec la fin de l'enfant.
++        let _ = match stream {
++            Stream::Out => io::Write::flush(&mut io::stdout()),
++            Stream::Err => io::Write::flush(&mut io::stderr()),
++        };
++    };
++    let _ = crate::thread::Builder::new().stack_size(64 * 1024).spawn(copy);
++}
++
++/// Lit les deux sorties de l'enfant ensemble : `stderr` par un fil, pour
++/// qu'un enfant qui remplit l'une ne bloque pas sur l'autre.
++pub fn read_output(
++    out: ChildPipe,
++    stdout: &mut Vec<u8>,
++    err: ChildPipe,
++    stderr: &mut Vec<u8>,
++) -> io::Result<()> {
++    crate::thread::scope(|s| {
++        let errors = s.spawn(|| err.read_to_end(stderr));
++        let read = out.read_to_end(stdout);
++        let errors = errors.join().unwrap_or_else(|_| {
++            Err(io::const_error!(io::ErrorKind::Other, "the stderr reader panicked"))
++        });
++        read.and(errors).map(|_| ())
++    })
++}
++
++impl From<ChildPipe> for Stdio {
++    fn from(pipe: ChildPipe) -> Stdio {
++        Stdio::OtherPipe(pipe)
++    }
++}
++
++impl From<io::Stdout> for Stdio {
++    fn from(_: io::Stdout) -> Stdio {
++        Stdio::ParentStdout
++    }
++}
++
++impl From<io::Stderr> for Stdio {
++    fn from(_: io::Stderr) -> Stdio {
++        Stdio::ParentStderr
++    }
++}
++
++impl From<File> for Stdio {
++    fn from(file: File) -> Stdio {
++        Stdio::InheritFile(file)
++    }
++}
++
++impl fmt::Debug for Command {
++    // show all attributes
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        if f.alternate() {
++            let mut debug_command = f.debug_struct("Command");
++            debug_command.field("program", &self.program).field("args", &self.args);
++            if !self.env.is_unchanged() {
++                debug_command.field("env", &self.env);
++            }
++
++            if self.cwd.is_some() {
++                debug_command.field("cwd", &self.cwd);
++            }
++
++            if self.stdin.is_some() {
++                debug_command.field("stdin", &self.stdin);
++            }
++            if self.stdout.is_some() {
++                debug_command.field("stdout", &self.stdout);
++            }
++            if self.stderr.is_some() {
++                debug_command.field("stderr", &self.stderr);
++            }
++
++            debug_command.finish()
++        } else {
++            if let Some(ref cwd) = self.cwd {
++                write!(f, "cd {cwd:?} && ")?;
++            }
++            if self.env.does_clear() {
++                write!(f, "env -i ")?;
++                // Altered env vars will be printed next, that should exactly work as expected.
++            } else {
++                // Removed env vars need the command to be wrapped in `env`.
++                let mut any_removed = false;
++                for (key, value_opt) in self.get_envs() {
++                    if value_opt.is_none() {
++                        if !any_removed {
++                            write!(f, "env ")?;
++                            any_removed = true;
++                        }
++                        write!(f, "-u {} ", key.to_string_lossy())?;
++                    }
++                }
++            }
++            // Altered env vars can just be added in front of the program.
++            for (key, value_opt) in self.get_envs() {
++                if let Some(value) = value_opt {
++                    write!(f, "{}={value:?} ", key.to_string_lossy())?;
++                }
++            }
++            if self.program != self.args[0] {
++                write!(f, "[{:?}] ", self.program)?;
++            }
++            write!(f, "{:?}", self.args[0])?;
++
++            for arg in &self.args[1..] {
++                write!(f, " {:?}", arg)?;
++            }
++            Ok(())
++        }
++    }
++}
++
++
++/// La fin d'un enfant.
++#[derive(PartialEq, Eq, Clone, Copy, Debug)]
++pub struct ExitStatus(Ending);
++
++impl Default for ExitStatus {
++    fn default() -> Self {
++        ExitStatus(Ending::Exited(0))
++    }
++}
++
++impl ExitStatus {
++    pub fn exit_ok(&self) -> Result<(), ExitStatusError> {
++        match self.0 {
++            Ending::Exited(0) => Ok(()),
++            _ => Err(ExitStatusError(*self)),
++        }
++    }
++
++    /// Le code de sortie (32 bits tels quels) ; aucun pour une faute ou
++    /// une mise à mort.
++    pub fn code(&self) -> Option<i32> {
++        match self.0 {
++            Ending::Exited(code) => Some(code.cast_signed()),
++            _ => None,
++        }
++    }
++
++    /// Vecteur et adresse de la faute dont l'enfant est mort.
++    pub fn fault(&self) -> Option<(u8, u64)> {
++        match self.0 {
++            Ending::Fault { vector, address } => Some((vector, address)),
++            _ => None,
++        }
++    }
++
++    pub fn killed(&self) -> bool {
++        self.0 == Ending::Killed
++    }
++}
++
++impl fmt::Display for ExitStatus {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self.0 {
++            Ending::Exited(code) => write!(f, "exit status: {}", code.cast_signed()),
++            Ending::Fault { vector, address } => {
++                write!(f, "fault: vector {vector} at {address:#x}")
++            }
++            Ending::Killed => write!(f, "killed"),
++        }
++    }
++}
++
++#[derive(PartialEq, Eq, Clone, Copy, Debug)]
++pub struct ExitStatusError(ExitStatus);
++
++impl Into<ExitStatus> for ExitStatusError {
++    fn into(self) -> ExitStatus {
++        self.0
++    }
++}
++
++impl ExitStatusError {
++    pub fn code(self) -> Option<NonZero<i32>> {
++        self.0.code().and_then(NonZero::new)
++    }
++}
++
++#[derive(PartialEq, Eq, Clone, Copy, Debug)]
++pub struct ExitCode(u8);
++
++impl ExitCode {
++    pub const SUCCESS: ExitCode = ExitCode(0);
++    pub const FAILURE: ExitCode = ExitCode(1);
++
++    pub fn as_i32(&self) -> i32 {
++        self.0 as i32
++    }
++}
++
++impl From<u8> for ExitCode {
++    fn from(code: u8) -> Self {
++        Self(code)
++    }
++}
++
++pub struct Process {
++    child: Spawned,
++    status: Option<ExitStatus>,
++}
++
++impl Process {
++    pub fn id(&self) -> u32 {
++        u32::try_from(rt::id(&self.child)).unwrap_or(u32::MAX)
++    }
++
++    /// La poignée du processus enfant (`std::os::silex`).
++    pub fn handle(&self) -> u64 {
++        self.child.process
++    }
++
++    pub fn kill(&mut self) -> io::Result<()> {
++        if self.try_wait()?.is_some() {
++            return Ok(());
++        }
++        rt::kill(&self.child).map_err(kernel)
++    }
++
++    pub fn wait(&mut self) -> io::Result<ExitStatus> {
++        if let Some(status) = self.status {
++            return Ok(status);
++        }
++        let status = ExitStatus(rt::wait(&self.child));
++        self.status = Some(status);
++        Ok(status)
++    }
++
++    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
++        if self.status.is_none() {
++            self.status = rt::ending(self.child.process).map(ExitStatus);
++        }
++        Ok(self.status)
++    }
++}
++
++pub struct CommandArgs<'a> {
++    iter: crate::slice::Iter<'a, OsString>,
++}
++
++impl<'a> Iterator for CommandArgs<'a> {
++    type Item = &'a OsStr;
++    fn next(&mut self) -> Option<&'a OsStr> {
++        self.iter.next().map(|os| &**os)
++    }
++    fn size_hint(&self) -> (usize, Option<usize>) {
++        self.iter.size_hint()
++    }
++}
++
++impl<'a> ExactSizeIterator for CommandArgs<'a> {
++    fn len(&self) -> usize {
++        self.iter.len()
++    }
++    fn is_empty(&self) -> bool {
++        self.iter.is_empty()
++    }
++}
++
++impl<'a> fmt::Debug for CommandArgs<'a> {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_list().entries(self.iter.clone()).finish()
++    }
++}
++
++pub type ChildPipe = Pipe;
++
++/// Identifiant de ce processus, donné par le noyau (`process_status` de
++/// la poignée du processus sur lui-même) ; 0 si le noyau refuse.
+ pub fn getpid() -> u32 {
+-    0
++    u32::try_from(silex_rt_std::sys::process_id()).unwrap_or(u32::MAX)
+ }
+diff --git a/std/src/sys/stdio/silex.rs b/std/src/sys/stdio/silex.rs
+index 38e18f7..396fe5b 100644
+--- a/std/src/sys/stdio/silex.rs
++++ b/std/src/sys/stdio/silex.rs
+@@ -1,8 +1,10 @@
+-//! Silex : `stdout` et `stderr` vont au journal du noyau par la capacité
+-//! `log` du processus (`silex_rt_std::sys::write_log`), une ligne du
+-//! journal par ligne écrite, quel que soit le découpage des écritures (un
+-//! reste sans saut attend la suite, `flush` ou la fin du processus) ;
+-//! `stdin` est vide.
++//! Silex : un flux que le lanceur a relié à un tuyau
++//! (`Stdio::piped()` du parent) y va (`silex_rt_std::sys::write_stream`,
++//! `read_stdin`) ; un flux fermé (`Stdio::null()`) ne va nulle part ;
++//! sinon `stdout` et `stderr` vont au journal du noyau par la capacité
++//! `log` du processus, une ligne du journal par ligne écrite, quel que
++//! soit le découpage des écritures (un reste sans saut attend la suite,
++//! `flush` ou la fin du processus), et `stdin` est vide.
+ //!
+ //! Sans capacité `log`, la sortie est perdue sans erreur, comme une sortie
+ //! fermée ailleurs : un programme ne meurt pas de ne pas être lu. Une ligne
+@@ -21,35 +23,37 @@ impl Stdin {
+ }
+ 
+ impl io::Read for Stdin {
+-    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+-        Ok(0)
++    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
++        Ok(silex_rt_std::sys::read_stdin(buf))
+     }
+ 
+-    fn read_buf(&mut self, _cursor: BorrowedCursor<'_>) -> io::Result<()> {
+-        Ok(())
++    fn read_buf(&mut self, cursor: BorrowedCursor<'_>) -> io::Result<()> {
++        io::default_read_buf(|buf| Ok(silex_rt_std::sys::read_stdin(buf)), cursor)
+     }
+ }
+ 
+-use silex_rt_std::sys::{LogError, Stream};
++use silex_rt_std::sys::{LogError, Stream, StreamError};
+ 
+ fn refused() -> io::Error {
+     io::const_error!(io::ErrorKind::Other, "the kernel log refused a line")
+ }
+ 
+-/// Écrit au journal ; rend le nombre d'octets couverts.
++/// Écrit au tuyau ou au journal ; rend le nombre d'octets couverts.
+ fn write_log(stream: Stream, buf: &[u8]) -> io::Result<usize> {
+-    match silex_rt_std::sys::write_log(stream, buf) {
++    match silex_rt_std::sys::write_stream(stream, buf) {
+         Ok(written) => Ok(written),
+-        Err(LogError::NoLog) => Ok(buf.len()),
+-        Err(LogError::Kernel(_)) => Err(refused()),
++        Err(StreamError::Log(LogError::NoLog)) => Ok(buf.len()),
++        Err(StreamError::Log(LogError::Kernel(_))) => Err(refused()),
++        Err(StreamError::Broken) => Err(io::ErrorKind::BrokenPipe.into()),
+     }
+ }
+ 
+ /// Vide le reste sans saut de `stream`.
+ fn flush_log(stream: Stream) -> io::Result<()> {
+-    match silex_rt_std::sys::flush_log(stream) {
+-        Ok(()) | Err(LogError::NoLog) => Ok(()),
+-        Err(LogError::Kernel(_)) => Err(refused()),
++    match silex_rt_std::sys::flush_stream(stream) {
++        Ok(()) | Err(StreamError::Log(LogError::NoLog)) => Ok(()),
++        Err(StreamError::Log(LogError::Kernel(_))) => Err(refused()),
++        Err(StreamError::Broken) => Err(io::ErrorKind::BrokenPipe.into()),
+     }
+ }
+ 
+@@ -85,7 +89,7 @@ impl io::Write for Stderr {
+     }
+ }
+ 
+-pub const STDIN_BUF_SIZE: usize = 0;
++pub const STDIN_BUF_SIZE: usize = crate::sys::io::DEFAULT_BUF_SIZE;
+ 
+ pub fn is_ebadf(_err: &io::Error) -> bool {
+     false
+diff --git a/std/src/sys/thread/mod.rs b/std/src/sys/thread/mod.rs
+index 2152a5c..68fc661 100644
+--- a/std/src/sys/thread/mod.rs
++++ b/std/src/sys/thread/mod.rs
+@@ -90,10 +90,10 @@ cfg_select! {
+     }
+     target_os = "silex" => {
+         mod silex;
+-        pub use silex::{Thread, sleep, yield_now, DEFAULT_MIN_STACK_SIZE};
++        pub use silex::{Thread, available_parallelism, sleep, yield_now, DEFAULT_MIN_STACK_SIZE};
+         #[expect(dead_code)]
+         mod unsupported;
+-        pub use unsupported::{available_parallelism, current_os_id, set_name};
++        pub use unsupported::{current_os_id, set_name};
+     }
+     target_os = "vexos" => {
+         mod vexos;
+diff --git a/std/src/sys/thread/silex.rs b/std/src/sys/thread/silex.rs
+index 254e10f..e9ff898 100644
+--- a/std/src/sys/thread/silex.rs
++++ b/std/src/sys/thread/silex.rs
+@@ -81,3 +81,12 @@ pub fn sleep(dur: Duration) {
+ pub fn yield_now() {
+     silex_rt_std::sys::yield_now()
+ }
++
++/// Cœurs qui servent des fils (`system_info`, aucune capacité) ; une
++/// réponse nulle ou refusée rend `Unsupported`, jamais une panique.
++pub fn available_parallelism() -> io::Result<crate::num::NonZero<usize>> {
++    silex_rt_std::sys::cpu_count()
++        .and_then(|n| usize::try_from(n).ok())
++        .and_then(crate::num::NonZero::new)
++        .ok_or(io::const_error!(io::ErrorKind::Unsupported, "the kernel did not count its cores"))
++}
