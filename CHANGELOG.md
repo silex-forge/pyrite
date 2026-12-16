@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.2 — 2026-12-16 · « L'horloge sur une machine lente »
+
+La CI de 0.6.1 était rouge : sous Silex, l'exécutable `time` des essais de `std` ne finissait pas en 600 s sur l'exécuteur GitHub.
+
+- **Cause** : l'essai `instant_monotonic_concurrent` lit l'horloge 40 millions de fois (8 fils × 5 000 000), et chaque `Instant::now()` est un appel au noyau (`clock_now`). Sur l'exécuteur de la CI (KVM imbriqué, KPTI actif sans PCID, d'après le journal de démarrage), chaque appel coûte plus de 15 µs. Reproduit ici sur un seul cœur (`taskset`) : 314 s pour ce seul essai sous émulation avec KPTI sans PCID (7,9 µs par lecture), contre 7 s avec KVM sans KPTI (0,18 µs). Les essais précédents (`instant_monotonic`, etc.) passaient. Ce n'est pas un défaut de `std` : les lectures restent justes et jamais en recul, elles sont seulement lentes.
+- **Correction** : l'essai est sauté, avec cette raison écrite dans `essais/exclusions.txt`. Le même contrôle (8 fils, lectures jamais en recul) est repris à 20 000 lectures par fil dans `exemples/essais-std` (`instant_monotonic_across_threads`, 18 essais).
+- **Demande amont A24** (Basalte) : une horloge monotone lisible sans appel au noyau, à la manière du vDSO : une page en lecture seule avec l'échelle et le décalage du compteur de cycles, et `clock_now` en repli.
+- Conception (9.2, 9.5), plan 4.5, README et exigences amont à jour.
+
 ## 0.6.1 — 2026-12-16 · « Les essais de core, alloc et std »
 
 Jalon 4.5 terminé, aux essais unitaires de `std` près (étape 5).

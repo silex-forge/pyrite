@@ -104,7 +104,7 @@ source = "git+https://github.com/silex-forge/gres?tag=v0.4.1#a01418032cce52f65f5
 
 [[package]]
 name = "pyrite-banc"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "gres-banc",
 ]
@@ -117,7 +117,7 @@ checksum = "aa9c45b374136f52f2d6311062c7146bff20fec063c3f5d46a410bd937746955"
 
 [[package]]
 name = "silex-rt-std"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "ardoise-proto",
  "basalte-abi",

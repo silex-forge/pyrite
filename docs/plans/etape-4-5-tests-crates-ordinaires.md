@@ -11,7 +11,7 @@ silex-run` : Pyrite n'a pas de `xtask`), `libtest` sur Silex
 et `fnv` ; `Path::is_absolute` corrigé (0012). En 0.6.1 :
 
 - `coretests` (2 446 essais), `alloctests` (1 660) et les essais
-  d'intégration de `library/std` (458) passent sous Silex comme sur
+  d'intégration de `library/std` (457) passent sous Silex comme sur
   l'hôte (scripts/bibliotheque.sh, conception 9.5) ; `memchr`,
   `hashbrown`, `regex` (essais de sa bibliothèque : ses essais
   d'intégration manquent à l'archive publiée), `regex-syntax` et
@@ -41,6 +41,11 @@ et `fnv` ; `Path::is_absolute` corrigé (0012). En 0.6.1 :
   120 octets au plus) : le lanceur la cadence, un nom d'essai de plus de
   120 octets serait coupé ; demande A23 à Basalte (débit accordé par le
   manifeste, ou canal de sortie propre à l'exécuteur) ;
+- `instant_monotonic_concurrent` (essais de `std`) est sauté depuis
+  0.6.2 : 40 millions de lectures de l'horloge, chacune un appel au
+  noyau, dépassaient 600 s sur la CI (KVM imbriqué, KPTI sans PCID) ;
+  même contrôle à 20 000 lectures par fil dans `essais-std` ; demande
+  A24 (horloge lisible sans appel au noyau) ;
 - `-smp 8` non essayé ; la durée de la sélection est consignée au
   CHANGELOG.
 

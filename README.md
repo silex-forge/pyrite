@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.6.1 — `std` qui passe les essais de `core`, `alloc` et `std`.** Un programme Rust
+**État : 0.6.2 — `std` qui passe les essais de `core`, `alloc` et `std`.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -28,7 +28,7 @@ manifeste le permet (`+give`). `cargo test` d'une crate tourne sous
 Silex (`scripts/std.sh <crate> --test`), avec les mêmes issues que sur
 l'hôte, aux écarts écrits près (`essais/exclusions.txt`) : les essais
 de `core` (2 446), d'`alloc` (1 660), les essais d'intégration de `std`
-(458), ceux de `memchr`, `hashbrown`, `regex`, `regex-syntax`,
+(457), ceux de `memchr`, `hashbrown`, `regex`, `regex-syntax`,
 `serde_json`, `smallvec`, `either`, `fnv` et de Pyrite, avec KVM sur 1
 et 4 cœurs et sans KVM, quatre machines QEMU à la fois. Écrire des fichiers, l'espace de noms et
 le réseau ne sont pas encore pris en charge (liste dans la

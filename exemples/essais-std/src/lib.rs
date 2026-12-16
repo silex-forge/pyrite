@@ -171,6 +171,28 @@ mod tests {
     }
 
     #[test]
+    fn instant_monotonic_across_threads() {
+        // Même contrôle que `instant_monotonic_concurrent` des essais de
+        // `std`, à 20 000 lectures par fil au lieu de 5 000 000 : chaque
+        // lecture est un appel au noyau (`clock_now`, demande A24).
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    let mut old = std::time::Instant::now();
+                    for _ in 0..20_000 {
+                        let new = std::time::Instant::now();
+                        assert!(new >= old);
+                        old = new;
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
     fn temp_dir_and_path_lists() {
         // Jamais de panique : un dossier absolu (qui peut ne pas exister).
         assert!(std::env::temp_dir().is_absolute());

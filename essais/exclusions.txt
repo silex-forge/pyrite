@@ -32,3 +32,4 @@ stdtests absent system_time_duration_since_max_range_on_unix cfg(unix) dans l'es
 stdtests absent test_decompositions_unix cfg(unix ou wasi) dans l'essai
 stdtests absent test_iter_debug cfg(unix ou wasi) dans l'essai
 stdtests absent test_unix_absolute cfg(unix ou wasi) dans l'essai
+stdtests saute instant_monotonic_concurrent 8 fils × 5 000 000 lectures de l'horloge, chacune un appel au noyau (clock_now) : 0,18 µs avec KVM sans KPTI, 7,9 µs sous émulation avec KPTI sans PCID (314 s), plus de 600 s sur l'exécuteur de la CI (KVM imbriqué, KPTI sans PCID) ; lenteur, pas défaut de std (demande A24) ; même contrôle à 20 000 lectures par fil dans exemples/essais-std
