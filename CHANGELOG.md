@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 — 2026-12-16 · « Des essais Rust sous Silex »
+
+Jalon 4.5, en partie : `cargo test` d'une crate tourne sous Silex.
+
+- **Exécuteur** `scripts/silex-run.sh`, le `runner` de Cargo pour x86_64-unknown-silex : image de démarrage avec `ardoised`, `pyrite-lanceur` et l'exécutable d'essai (`test`), démarrée sous QEMU (avec ou sans KVM, `PYRITE_SANS_KVM=1`) ; code de sortie de l'essai rendu à Cargo. `scripts/std.sh <crate> --test [arguments]` construit les essais pour la cible (la crate `test` vient avec `-Zbuild-std`).
+- **`pyrite-lanceur`** (exemples/lanceur) : reçoit les arguments dans sa section `.pyrite_args` (écrite par `objcopy`), lance l'essai en lui transmettant journal et fichiers, recopie sa sortie au journal au débit du noyau (2 Kio par seconde : sans cadence, des lignes étaient perdues), annonce `pyrite-run: exit <code>` (101 pour une faute ou une mise à mort).
+- **`pyrite-banc --relais <service>`** : rend les lignes du service sur la sortie standard et finit avec le code annoncé (101 sinon). Logique pure `relayed` essayée d'abord en rouge (trois essais), puis en vert.
+- **Comparaison hôte = Silex** (`scripts/essais.sh`) : `cargo test --release --tests` sur l'hôte puis sous Silex, mêmes issues essai par essai. Vert avec et sans KVM pour `exemples/essais-std` (15 essais : collections, formatage, `io`, `fs`, fils, verrous, canaux, variables locales, temps, `env`, `process::id`, `catch_unwind`, `should_panic`, `ignore`), `smallvec` 1.16.6 (63), `either` 1.19.0 (8), `fnv` 1.0.7 (1), crates de crates.io posées par `scripts/crates.sh` (sommes SHA-256 de essais/crates.txt, licences MIT ou Apache-2.0). Un essai en échec voulu (`--ignored`) rend `FAILED` et 101.
+- **Défaut de `std` trouvé par ces essais et corrigé** : `Path::is_absolute` était faux pour tout chemin sous Silex (rouge vu : `env_vars_and_args`), d'où `std::path::absolute` et la jonction des chemins faussés ; correctif `0012-silex-chemins-absolus.patch`.
+- **Porte** : les essais Rust sous Silex avec et sans KVM et l'échec voulu y entrent ; le lanceur passe les contrôles d'exécutable.
+- **Pas encore** : `coretests`, `alloctests`, essais de `library/std`, `regex`, `serde_json`, `memchr`, `hashbrown` (dépendances d'essai lourdes, `getrandom`), machines en parallèle, essais de documentation (plan 4.5, état).
+- README, conception (9.2, 9.5 nouvelle, jalons), plan 4.5 (état) à jour.
+
 ## 0.5.1 — 2026-12-16 · « Transmettre le journal et les fichiers »
 
 - **Basalte `d28feb5` (0.13.0) épinglé** (`basalte.rev`) : il publie A21 (`rustc-dep-of-std` sur `basalte-bootimg`) et A22 (`log+give`, `endpoint:<service>+give`). Le correctif provisoire `toolchain/amont/basalte-0001-bootimg-rustc-dep-of-std.patch` est retiré ; `std` se construit sur la copie intacte de Basalte.

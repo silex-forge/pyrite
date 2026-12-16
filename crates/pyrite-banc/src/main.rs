@@ -25,11 +25,31 @@ fn main() -> ExitCode {
         }
     };
     match run(&options) {
+        Ok(true) if options.relay.is_some() => relay_code(&options),
         Ok(true) => ExitCode::SUCCESS,
+        Ok(false) if options.relay.is_some() => ExitCode::from(101),
         Ok(false) => ExitCode::FAILURE,
         Err(why) => {
             eprintln!("banc : {why}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Mode relais : les lignes du service sur la sortie standard, et son code
+/// (101 s'il n'en annonce pas, comme un test en échec).
+fn relay_code(options: &Options) -> ExitCode {
+    let service = options.relay.as_deref().unwrap_or_default();
+    let log = std::fs::read_to_string(options.work.join("serie.log")).unwrap_or_default();
+    let relayed = pyrite_banc::relayed(&log, service);
+    for line in &relayed.lines {
+        println!("{line}");
+    }
+    match relayed.code.and_then(|c| u8::try_from(c).ok()) {
+        Some(code) => ExitCode::from(code),
+        None => {
+            eprintln!("banc : {service} n'a pas annoncé de code lisible");
+            ExitCode::from(101)
         }
     }
 }
@@ -53,6 +73,10 @@ fn run(options: &Options) -> Result<bool, gres_banc::Error> {
     let log = machine.log();
     let problems = verdict(&log, &options.expected, &options.refused, options.exit, got);
     if problems.is_empty() {
+        if options.relay.is_some() {
+            eprintln!("banc : réussi ({mode})");
+            return Ok(true);
+        }
         println!("réussi ({mode})");
         return Ok(true);
     }

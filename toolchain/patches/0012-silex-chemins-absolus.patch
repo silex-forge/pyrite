@@ -1,0 +1,20 @@
+diff --git a/std/src/sys/path/unix.rs b/std/src/sys/path/unix.rs
+index b49c39a..8635182 100644
+--- a/std/src/sys/path/unix.rs
++++ b/std/src/sys/path/unix.rs
+@@ -58,7 +58,14 @@ pub(crate) fn absolute(path: &Path) -> io::Result<PathBuf> {
+ }
+ 
+ pub(crate) fn is_absolute(path: &Path) -> bool {
+-    if cfg!(any(unix, target_os = "hermit", target_os = "wasi", target_os = "motor")) {
++    // Silex : chemins à la Unix, sans préfixe ; `/…` est absolu.
++    if cfg!(any(
++        unix,
++        target_os = "hermit",
++        target_os = "wasi",
++        target_os = "motor",
++        target_os = "silex"
++    )) {
+         path.has_root()
+     } else {
+         path.has_root() && path.prefix().is_some()

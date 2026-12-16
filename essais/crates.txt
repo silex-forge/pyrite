@@ -1,0 +1,8 @@
+# Crates ordinaires dont Pyrite lance les essais sous Silex (jalon 4.5) :
+# nom, version, somme SHA-256 de l'archive `.crate` de crates.io, licence.
+# Prises par scripts/crates.sh, jamais modifiées sauf une ligne
+# `[workspace]` ajoutée à leur manifeste (elles sont sous target/, hors de
+# l'espace de travail de Pyrite).
+smallvec 1.16.6 3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59 MIT OR Apache-2.0
+either 1.19.0 0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be MIT OR Apache-2.0
+fnv 1.0.7 3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1 Apache-2.0 / MIT

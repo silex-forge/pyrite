@@ -19,7 +19,12 @@
 #    4 cœurs), `std-pile`, `std-unwind`, `std-process` et
 #    `std-process-relais` (qui lancent `std-enfant`), avec KVM (s'il est là) et sans KVM, jugés par
 #    `pyrite-banc` sur le banc commun `gres-banc` ;
-# 8. dossiers de construction sous 10 Gio.
+# 8. essais Rust sous Silex (jalon 4.5) : `cargo test` de `exemples/
+#    essais-std` et des crates ordinaires de essais/crates.txt, lancé sur
+#    l'hôte puis sous Silex (`scripts/silex-run.sh`, le `runner` de Cargo),
+#    avec et sans KVM, mêmes issues essai par essai (scripts/essais.sh) ;
+#    un essai qui échoue exprès (`--ignored`) rend 101 et `FAILED` ;
+# 9. dossiers de construction sous 10 Gio.
 #
 # Usage : scripts/porte.sh
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
@@ -70,7 +75,7 @@ step "std et exemples pour la cible"
 for example in exemples/*/; do
     scripts/std.sh "$example"
 done
-for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs,fils,pile,unwind,process,enfant}; do
+for elf in target/exemples/x86_64-unknown-silex/release/{std-{hello,panique,fs,fils,pile,unwind,process,enfant},pyrite-lanceur}; do
     header="$(readelf -hW "$elf")"
     segments="$(readelf -lW "$elf")"
     undefined="$(readelf -sW "$elf" | awk '$7 == "UND" && $8 != ""')"
@@ -112,6 +117,23 @@ done
 step "scénario std-fils sur 4 cœurs"
 scripts/scenario.sh std-fils --smp 4
 scripts/scenario.sh std-fils --smp 4 --sans-kvm
+
+step "essais Rust sous Silex"
+mapfile -t crates < <(scripts/crates.sh)
+for crate in exemples/essais-std "${crates[@]}"; do
+    scripts/essais.sh "$crate"
+    scripts/essais.sh "$crate" --sans-kvm
+done
+# Un échec se voit : l'essai `fails_on_purpose` (ignoré d'ordinaire).
+if scripts/std.sh exemples/essais-std --test --tests -- --ignored >target/essais/echec.txt 2>&1; then
+    echo "un essai en échec sous Silex n'a pas fait échouer cargo test" >&2
+    exit 1
+fi
+grep -q '^test tests::fails_on_purpose ... FAILED' target/essais/echec.txt || {
+    echo "l'échec voulu n'est pas rapporté" >&2
+    exit 1
+}
+echo "échec voulu : rapporté, cargo test en échec"
 
 step "taille des dossiers de construction"
 used="$(du -sk target | cut -f1)"

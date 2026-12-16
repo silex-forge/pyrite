@@ -1,0 +1,15 @@
+[package]
+name = "std-essais"
+description = "Essais de la std pour cargo test, lancés sous Silex et sur l'hôte, listes comparées"
+version = "0.6.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Construit pour la cible Silex par scripts/std.sh --test, et pour l'hôte
+# par cargo test, hors de l'espace de travail de l'hôte.
+[workspace]
+
+[profile.release]
+panic = "unwind"
+overflow-checks = true

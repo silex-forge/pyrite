@@ -29,11 +29,15 @@ pub struct Options {
     pub refused: Vec<String>,
     /// Cœurs de la machine (`-smp`), 1 au moins.
     pub smp: u32,
+    /// Service dont les lignes sont rendues sur la sortie standard, et
+    /// dont la ligne `pyrite-run: exit <code>` donne le code de sortie du
+    /// banc (exécuteur de tests, `scripts/silex-run.sh`).
+    pub relay: Option<String>,
 }
 
 /// Usage, rendu avec chaque erreur de ligne de commande.
 pub const USAGE: &str = "usage : pyrite-banc --esp <dossier> --travail <dossier> --sortie <code> \
-[--sans-kvm] [--delai <s>] [--smp <cœurs>] [--attendu <ligne>]… [--interdit <ligne>]…";
+[--sans-kvm] [--delai <s>] [--smp <cœurs>] [--attendu <ligne>]… [--interdit <ligne>]… [--relais <service>]";
 
 impl Options {
     /// Lit les arguments (sans le nom du programme).
@@ -51,6 +55,7 @@ impl Options {
         let mut expected = Vec::new();
         let mut refused = Vec::new();
         let mut smp = 1;
+        let mut relay = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             if arg == "--sans-kvm" {
@@ -82,6 +87,7 @@ impl Options {
                 }
                 "--attendu" => expected.push(value),
                 "--interdit" => refused.push(value),
+                "--relais" => relay = Some(value),
                 _ => return Err(format!("option inconnue : {arg}")),
             }
         }
@@ -94,6 +100,7 @@ impl Options {
             expected,
             refused,
             smp,
+            relay,
         })
     }
 }
@@ -124,6 +131,43 @@ pub fn verdict(
         problems.push(format!("QEMU a fini avec {got} ({exit} attendu)"));
     }
     problems
+}
+
+/// Marque de la ligne qui donne le code de sortie du programme essayé
+/// (écrite par `pyrite-lanceur`).
+pub const EXIT_MARK: &str = "pyrite-run: exit ";
+
+/// Ce que le journal dit d'un service relayé.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Relayed {
+    /// Ses lignes, sans le préfixe `<service>: `, sauf celle du code.
+    pub lines: Vec<String>,
+    /// Le code de la ligne [`EXIT_MARK`], s'il y en a une lisible.
+    pub code: Option<i32>,
+}
+
+/// Les lignes du service `service` dans `log` et le code de sortie qu'il
+/// annonce.
+#[must_use]
+pub fn relayed(log: &str, service: &str) -> Relayed {
+    let prefix = format!("{service}: ");
+    let mut relayed = Relayed {
+        lines: Vec::new(),
+        code: None,
+    };
+    for line in log
+        .lines()
+        .filter_map(|line| line.strip_prefix(prefix.as_str()))
+    {
+        match line
+            .strip_prefix(EXIT_MARK)
+            .and_then(|c| c.trim().parse().ok())
+        {
+            Some(code) => relayed.code = Some(code),
+            None => relayed.lines.push(line.to_string()),
+        }
+    }
+    relayed
 }
 
 #[cfg(test)]

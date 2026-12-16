@@ -19,7 +19,11 @@
 # verrait pas.
 #
 # Usage : scripts/std.sh [dossier d'un programme, défaut exemples/hello]
-# Résultat : target/exemples/x86_64-unknown-silex/release/<programme>
+#         scripts/std.sh <dossier d'une crate> --test [arguments de cargo test…]
+# Résultat : target/exemples/x86_64-unknown-silex/release/<programme> ;
+# avec --test, `cargo test --release` de la crate pour la cible : `test`
+# s'ajoute aux crates construites, et chaque exécutable d'essai est lancé
+# sous Silex par scripts/silex-run.sh (le `runner` de Cargo pour la cible).
 #
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
 # mémoire.
@@ -27,6 +31,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
 program_dir="${1:-exemples/hello}"
+mode=build
+if [[ "${2:-}" == "--test" ]]; then
+    mode=test
+    shift 2
+fi
 
 # `std` prend `basalte-sys` dans la copie épinglée de Basalte et
 # `ardoise-proto` dans celle d'Ardoise.
@@ -98,11 +107,22 @@ sep=$'\x1f'
 remap="--remap-path-prefix=$root=/pyrite"
 remap+="$sep--remap-path-prefix=$library=/library"
 remap+="$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+if [[ "$mode" == test ]]; then
+    # Ce que le `runner` emploie : Basalte et `ardoised` construits, le
+    # lanceur construit pour la cible.
+    scripts/basalte.sh --build
+    scripts/ardoise.sh --build
+    scripts/std.sh exemples/lanceur
+    command=(test "$@")
+    export CARGO_TARGET_X86_64_UNKNOWN_SILEX_RUNNER="$root/scripts/silex-run.sh"
+else
+    command=(build)
+fi
 CARGO_ENCODED_RUSTFLAGS="$remap" \
     RUSTC_BOOTSTRAP=1 \
     __CARGO_TESTS_ONLY_SRC_ROOT="$library" \
     CARGO_TARGET_DIR="$root/target/exemples" \
-    cargo build --manifest-path "$program_dir/Cargo.toml" --release \
+    cargo "${command[0]}" --manifest-path "$program_dir/Cargo.toml" --release \
     --target "$target_spec" \
     -Zbuild-std=std,panic_abort -Zbuild-std-features=compiler-builtins-mem \
-    -Zjson-target-spec
+    -Zjson-target-spec "${command[@]:1}"

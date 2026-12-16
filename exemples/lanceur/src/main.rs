@@ -1,0 +1,157 @@
+//! `pyrite-lanceur` : le service qu'`init` démarre quand Pyrite essaie un
+//! programme sous Silex (`scripts/silex-run.sh`, le `runner` de Cargo).
+//!
+//! - Ses arguments sont écrits par l'hôte dans la section `.pyrite_args`
+//!   de cet exécutable (`objcopy --update-section`) : 4 octets de longueur
+//!   (petit-boutiste), puis les arguments séparés par un octet nul. Un
+//!   service lancé par `init` n'a pas d'autre moyen d'en recevoir.
+//! - Il lance `test` (le programme essayé, dans l'image de démarrage) avec
+//!   ces arguments, lui transmet son journal et ses fichiers, et prend sa
+//!   sortie et son erreur par des tuyaux.
+//! - Il recopie leurs lignes au journal **au débit du noyau** (une rafale
+//!   de 4 Kio, puis 2 Kio par seconde, chaque ligne coûtant sa longueur
+//!   plus 32 octets) : une ligne refusée pour le débit serait perdue.
+//! - Enfin `pyrite-run: exit <code>` (ou 101 pour un programme mort d'une
+//!   faute ou tué, après une ligne qui le dit), et il finit avec 0.
+
+#![feature(silex_ext)]
+
+use std::io::{BufRead, BufReader, Read};
+use std::os::silex::process::{CommandExt, ExitStatusExt};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Taille de la section des arguments.
+const ARGS_BYTES: usize = 4096;
+
+#[used]
+#[unsafe(link_section = ".pyrite_args")]
+static ARGS: [u8; ARGS_BYTES] = [0; ARGS_BYTES];
+
+/// Quota du programme essayé.
+const CHILD_QUOTA: u64 = 128 << 20;
+
+/// Débit du journal d'un service (Basalte, `LOG_*`), un peu sous la
+/// valeur du noyau pour ne jamais être refusé.
+const BURST: f64 = 4096.0;
+const BYTES_PER_SECOND: f64 = 1900.0;
+const LINE_COST: f64 = 32.0;
+const LINE_MAX: usize = 120;
+
+/// Seau de jetons du journal, tenu par tous les fils qui y écrivent.
+struct Pace {
+    tokens: f64,
+    at: Instant,
+}
+
+impl Pace {
+    fn line(&mut self, line: &str) {
+        let line = cut(line);
+        let cost = line.len() as f64 + LINE_COST;
+        let now = Instant::now();
+        self.tokens =
+            (self.tokens + now.duration_since(self.at).as_secs_f64() * BYTES_PER_SECOND).min(BURST);
+        self.at = now;
+        if self.tokens < cost {
+            std::thread::sleep(Duration::from_secs_f64(
+                (cost - self.tokens) / BYTES_PER_SECOND,
+            ));
+            self.tokens = cost;
+            self.at = Instant::now();
+        }
+        self.tokens -= cost;
+        println!("{line}");
+    }
+}
+
+/// La ligne coupée à ce que le noyau garde, sur une frontière de
+/// caractère.
+fn cut(line: &str) -> &str {
+    let mut end = line.len().min(LINE_MAX);
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    &line[..end]
+}
+
+/// Les arguments de la section, lus sans que l'optimiseur suppose leur
+/// valeur (l'hôte les écrit après la construction).
+fn args() -> Vec<String> {
+    let raw = unsafe { std::ptr::read_volatile(&raw const ARGS) };
+    let len = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
+    let body = &raw[4..(4 + len).min(ARGS_BYTES)];
+    if body.is_empty() {
+        return Vec::new();
+    }
+    body.split(|&b| b == 0)
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect()
+}
+
+fn relay(stream: impl Read, pace: &Mutex<Pace>) {
+    for line in BufReader::new(stream).lines() {
+        let Ok(line) = line else { break };
+        pace.lock().unwrap_or_else(|p| p.into_inner()).line(&line);
+    }
+}
+
+fn main() {
+    let pace = Mutex::new(Pace {
+        tokens: BURST / 2.0,
+        at: Instant::now(),
+    });
+    let child = Command::new("test")
+        .args(args())
+        .quota(CHILD_QUOTA)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Ok(child) => child,
+        Err(e) => {
+            pace.lock()
+                .unwrap()
+                .line(&format!("pyrite-run: cannot launch: {e}"));
+            pace.lock().unwrap().line("pyrite-run: exit 101");
+            return;
+        }
+    };
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    std::thread::scope(|s| {
+        if let Some(err) = err {
+            s.spawn(|| relay(err, &pace));
+        }
+        if let Some(out) = out {
+            relay(out, &pace);
+        }
+    });
+    let code = match child.wait() {
+        Ok(status) => match (status.code(), status.fault()) {
+            (Some(code), _) if (0..=255).contains(&code) => code,
+            (Some(code), _) => {
+                pace.lock()
+                    .unwrap()
+                    .line(&format!("pyrite-run: aborted ({code:#x})"));
+                101
+            }
+            (None, Some((vector, address))) => {
+                pace.lock().unwrap().line(&format!(
+                    "pyrite-run: fault: vector {vector} at {address:#x}"
+                ));
+                101
+            }
+            (None, None) => {
+                pace.lock().unwrap().line("pyrite-run: killed");
+                101
+            }
+        },
+        Err(e) => {
+            pace.lock().unwrap().line(&format!("pyrite-run: wait: {e}"));
+            101
+        }
+    };
+    pace.lock()
+        .unwrap()
+        .line(&format!("pyrite-run: exit {code}"));
+}

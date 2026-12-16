@@ -39,6 +39,7 @@ fn parse_reads_every_option() {
             expected: strings(&["std: a b", "init: ok"]),
             refused: strings(&["std: after"]),
             smp: 4,
+            relay: None,
         }
     );
 }
@@ -134,4 +135,46 @@ fn verdict_names_every_problem() {
             "QEMU a fini avec 33 (35 attendu)",
         ])
     );
+}
+
+#[test]
+fn relayed_keeps_the_service_lines_and_reads_the_exit_code() {
+    let log = "init: started\nrun: running 2 tests\nfs: serving home\nrun: test a ... ok\n\
+               run:  indented\nrunner: not mine\nrun: pyrite-run: exit 101\ninit: all checks passed\n";
+    let got = relayed(log, "run");
+    assert_eq!(
+        got.lines,
+        strings(&["running 2 tests", "test a ... ok", " indented"])
+    );
+    assert_eq!(got.code, Some(101));
+}
+
+#[test]
+fn relayed_without_an_exit_line_has_no_code() {
+    let got = relayed("run: test a ... ok\nrun: pyrite-run: exit x\n", "run");
+    assert_eq!(got.lines, strings(&["test a ... ok", "pyrite-run: exit x"]));
+    assert_eq!(got.code, None);
+    assert_eq!(
+        relayed("", "run"),
+        Relayed {
+            lines: vec![],
+            code: None
+        }
+    );
+}
+
+#[test]
+fn parse_reads_the_relay_option() {
+    let options = Options::parse(strings(&[
+        "--esp",
+        "e",
+        "--travail",
+        "w",
+        "--sortie",
+        "33",
+        "--relais",
+        "run",
+    ]))
+    .unwrap();
+    assert_eq!(options.relay.as_deref(), Some("run"));
 }
