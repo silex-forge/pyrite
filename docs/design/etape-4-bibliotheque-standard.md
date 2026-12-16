@@ -269,30 +269,37 @@ Ce que la `std` de 0.2.0 prend à Silex passe par une seule crate,
 `silex-rt-std` (Q1, Q2) : chaque fonction y dit la capacité qu'elle
 emploie, aucune ne panique sur une réponse du noyau ; sa logique pure
 (découpe des lignes du journal) est essayée sur l'hôte et sous Miri.
-Elle prend les appels au noyau dans `basalte-sys`, rendu dépendance
-possible de `std` par un correctif provisoire
-(`toolchain/amont/basalte-0001-rustc-dep-of-std.patch`, exigence A8),
-appliqué à une copie de Basalte seulement.
+Elle prend les appels au noyau dans `basalte-sys`, dépendance possible
+de `std` par sa fonctionnalité `rustc-dep-of-std` (exigence A8, publiée
+par Basalte 0.11.0 et épinglée depuis Pyrite 0.2.1 ; le correctif
+provisoire que Pyrite appliquait à une copie de Basalte est retiré).
 
-### 9.2 Ce que la `std` de 0.2.0 ne prend pas en charge
+Les scénarios QEMU sont démarrés et jugés par `pyrite-banc`
+(`crates/pyrite-banc`, outil de l'hôte) sur `gres-banc`, le banc commun
+de Grès (règle « Grès d'abord ») ; seule la composition de l'image reste
+aux commandes de Basalte (`cargo xtask image`, `cargo xtask esp`).
+
+### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.2.1)
 
 Tenu à jour à chaque version. « `Unsupported` » : l'appel rend
 `io::ErrorKind::Unsupported`, sans panique. « panique » : comportement
 générique de `std` pour une plateforme sans cette fonction (message au
 journal, puis `abort`, code `EXIT_PANIC`).
 
-| API | Comportement en 0.2.0 | Jalon prévu |
+| API | Comportement | Jalon prévu |
 |---|---|---|
 | `std::fs` (tout) | `Unsupported` | 4.2 |
 | `std::env::args` | vide (pas de bloc de démarrage de Silex, jalon 3.1) | 4.1 (tâche 6) après 3.1 |
 | `std::env::vars`, `var` | vides ; `set_var`, `remove_var` → `Unsupported` | 4.2 |
 | `std::env::current_dir`, `home_dir`, `temp_dir` | `Unsupported` ou `None` | 4.2 |
-| `std::time::Instant::now`, `SystemTime::now` | panique | 4.2 |
+| `std::time::Instant::now` | **pris en charge** depuis 0.2.1 : horloge monotone du noyau (`clock_now`, aucune capacité), jamais en recul | — |
+| `std::time::SystemTime::now` | **pris en charge** depuis 0.2.1 : heure UTC du noyau ; `UNIX_EPOCH` si le chargeur ne l'a pas transmise (jamais de panique) | — |
 | `std::thread::spawn`, `Builder::spawn` | `Unsupported` (`spawn` panique, `Builder::spawn` rend l'erreur) | 4.3 (exige A3) |
-| `std::thread::sleep` | panique | 4.2 |
+| `std::thread::sleep`, `yield_now` | **pris en charge** depuis 0.2.1 : `futex_wait` avec échéance sur un mot du processus (aucune capacité), réveil au battement de la minuterie ; `thread_yield` | — |
 | `thread_local!` | variante statique d'un seul fil (comme UEFI), sans `PT_TLS` | 4.3 (exige A3) |
 | `Mutex`, `RwLock`, `Condvar`, `Once` | variantes d'un seul fil | 4.3 |
-| `std::process::Command` | `Unsupported` ; `process::id` panique | 4.4 |
+| `std::process::Command` | `Unsupported` | 4.4 |
+| `std::process::id` | 0, sans panique (depuis 0.2.1) : Basalte ne donne à un processus aucun numéro de lui-même | quand le bloc de démarrage le portera |
 | `std::net` | `Unsupported` | étape 7 |
 | `std::io::stdin` | vide (lit 0 octet) | 4.4 (tuyaux) |
 | `std::random`, clés de `HashMap` | `rdrand` ; sans lui, `abort` pour `random`, compteur de cycles pour les clés de `HashMap` | 4.3 |
@@ -305,7 +312,8 @@ erreur si le processus n'a pas de capacité `log`), allocation (`Vec`,
 `String`, `Box`… sur un tas de 1 Gio d'adresses pris par tranches de
 2 Mio ; un refus du noyau mène à `handle_alloc_error`, donc à `abort`),
 `process::exit`, `abort`, retour de `main` (code de sortie), panique
-(message au journal, puis `abort`).
+(message au journal, puis `abort`), `Instant`, `SystemTime`, `sleep`
+(depuis 0.2.1).
 
 ## 10. Cibles mesurables
 

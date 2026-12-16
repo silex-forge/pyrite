@@ -1,21 +1,17 @@
 #!/usr/bin/env bash
-# Pose Basalte, à la révision de `basalte.rev`, en deux copies sous target/ :
+# Pose Basalte, à la révision de `basalte.rev`, dans target/basalte :
+# on y construit le chargeur (Galet, à la révision qu'épingle Basalte), ses
+# commandes `cargo xtask image` et `cargo xtask esp` composent l'image de
+# démarrage des essais, et `std` y prend `basalte-sys` (fonctionnalité
+# `rustc-dep-of-std`, publiée par Basalte 0.11.0 : exigence amont A8).
 #
-# - target/basalte : intacte ; on y construit le chargeur (Galet, à la
-#   révision qu'épingle Basalte), et ses commandes `cargo xtask image` et
-#   `cargo xtask esp` composent l'image de démarrage des essais ;
-# - target/basalte-std : la même révision, plus le correctif
-#   toolchain/amont/basalte-0001-rustc-dep-of-std.patch (exigence amont A8 :
-#   fonctionnalité `rustc-dep-of-std`), d'où `std` prend `basalte-sys`.
-#   Provisoire : retiré dès que Basalte publie cette fonctionnalité.
-#
-# Source des copies : PYRITE_BASALTE_SOURCE, sinon le dépôt frère
+# Source de la copie : PYRITE_BASALTE_SOURCE, sinon le dépôt frère
 # `../basalte`, sinon le dépôt public. Le dépôt source n'est jamais
 # modifié. Le chargeur vient de BASALTE_GALET_SOURCE, sinon du dépôt frère
 # `../galet`, sinon du dépôt public (règle de Basalte).
 #
 # Usage : scripts/basalte.sh [--build]
-#   sans option : les deux copies seulement (rapide) ;
+#   sans option : la copie seulement (rapide) ;
 #   --build : en plus, le chargeur et les outils de Basalte (lourd : sous
 #   un plafond de mémoire sur une machine partagée).
 set -euo pipefail
@@ -51,14 +47,6 @@ checkout() {
 }
 
 checkout target/basalte
-checkout target/basalte-std
-patch="$root/toolchain/amont/basalte-0001-rustc-dep-of-std.patch"
-# Déjà posé (même révision, même correctif) : rien à toucher, pour que
-# `std` ne soit pas reconstruite.
-if ! git -C target/basalte-std apply --reverse --check "$patch" 2>/dev/null; then
-    git -C target/basalte-std checkout -q -- .
-    git -C target/basalte-std apply "$patch"
-fi
 
 [[ "${1:-}" == "--build" ]] || exit 0
 

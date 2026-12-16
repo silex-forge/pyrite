@@ -1,0 +1,71 @@
+# Intégration continue de Pyrite : la porte de qualité, `scripts/porte.sh`,
+# en entier — format, clippy de l'hôte et de la cible, essais, Miri, cible,
+# `std` et exemples construits, exécutables vérifiés, scénarios QEMU,
+# taille des dossiers de construction.
+#
+# Sur une machine hébergée, KVM manque en général : `pyrite-banc` passe
+# alors en émulation pure, et les scénarios « avec KVM » de la porte
+# tournent eux aussi sans KVM. C'est la porte sans KVM.
+#
+# Arch Linux, comme la machine de développement et l'intégration continue
+# de Basalte : mêmes QEMU et OVMF (`/usr/share/edk2/x64`). Basalte et son
+# chargeur, Galet, viennent de leurs dépôts publics, à la révision de
+# `basalte.rev` (et celle que Basalte épingle pour Galet).
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nightly figé de Miri, celui de scripts/porte.sh.
+  PYRITE_MIRI_NIGHTLY: nightly-2026-12-06
+  BASALTE_GALET_SOURCE: https://github.com/silex-forge/galet.git
+
+jobs:
+  porte:
+    name: porte de qualité (sans KVM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container:
+      image: archlinux:latest
+    steps:
+      # git avant actions/checkout : sans lui, la copie est téléchargée par
+      # l'API, sans `.git`.
+      - name: Paquets (git, chaîne, QEMU, OVMF, binutils)
+        run: |
+          pacman -Syu --noconfirm --needed git base-devel rustup qemu-base edk2-ovmf
+          ls -l /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2/x64/OVMF_VARS.4m.fd
+          qemu-system-x86_64 --version
+
+      - uses: actions/checkout@v4
+
+      - name: Dépôt lu par git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Chaînes Rust (rust-toolchain.toml, nightly de Miri)
+        run: |
+          rustup toolchain install
+          rustup toolchain install "$PYRITE_MIRI_NIGHTLY" --profile minimal --component miri,rust-src
+          rustup show
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+
+      - name: porte
+        run: scripts/porte.sh </dev/null

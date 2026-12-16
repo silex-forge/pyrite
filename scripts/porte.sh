@@ -13,7 +13,7 @@
 #    `libc` ni C), sans `PT_TLS` ni `PT_INTERP` (règles du chargeur de
 #    Basalte) ;
 # 7. scénarios QEMU `std-hello` et `std-panique`, avec KVM (s'il est là)
-#    et sans KVM ;
+#    et sans KVM, jugés par `pyrite-banc` sur le banc commun `gres-banc` ;
 # 8. dossiers de construction sous 10 Gio.
 #
 # Usage : scripts/porte.sh
@@ -31,7 +31,7 @@ for example in exemples/*/; do
     cargo fmt --manifest-path "$example/Cargo.toml" --check
 done
 
-# `silex-rt-std` prend `basalte-sys` dans la copie corrigée de Basalte.
+# `silex-rt-std` prend `basalte-sys` dans la copie épinglée de Basalte.
 scripts/basalte.sh
 
 step "clippy (hôte)"

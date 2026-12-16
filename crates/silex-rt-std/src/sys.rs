@@ -12,13 +12,15 @@
 //! n'existent pas encore (exigence amont, jalon 3.1).
 
 use core::alloc::{GlobalAlloc, Layout};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::time::Duration;
 
 use basalte_sys::heap::{ProcessHeap, heap_words};
 use basalte_sys::start::{Cap, start_block};
 use basalte_sys::{EXIT_PANIC, Error, LOG_LINE_MAX};
 
 use crate::line::{LINE_MAX, next_piece};
+use crate::time::deadline;
 
 // La découpe des lignes suit la borne du noyau.
 const _: () = assert!(LINE_MAX as u64 == LOG_LINE_MAX);
@@ -112,6 +114,60 @@ pub fn hardware_random() -> Option<u64> {
 /// noyau, aucune capacité.
 pub fn cycle_counter() -> u64 {
     basalte_sys::cycle_counter()
+}
+
+/// Genre d'horloge de `clock_now` : nanosecondes depuis l'entrée du noyau.
+const CLOCK_MONOTONIC: u64 = 0;
+/// Genre d'horloge de `clock_now` : nanosecondes depuis le 1ᵉʳ janvier
+/// 1970 (UTC), si le chargeur a transmis l'heure au noyau.
+const CLOCK_UTC: u64 = 1;
+
+/// Plus grande lecture de l'horloge monotone rendue jusqu'ici : la valeur
+/// rendue si le noyau refusait une lecture, pour que `Instant` ne recule
+/// jamais.
+static MONOTONIC: AtomicU64 = AtomicU64::new(0);
+
+/// Nanosecondes de l'horloge monotone (depuis l'entrée du noyau), jamais
+/// en recul. Capacité : aucune (`clock_now(Monotonic)`). Un refus du
+/// noyau, qui n'arrive pas pour ce genre, rend la dernière lecture.
+pub fn monotonic_ns() -> u64 {
+    match basalte_sys::clock_now(CLOCK_MONOTONIC) {
+        Ok(now) => MONOTONIC.fetch_max(now, Ordering::Relaxed).max(now),
+        Err(_) => MONOTONIC.load(Ordering::Relaxed),
+    }
+}
+
+/// Nanosecondes depuis le 1ᵉʳ janvier 1970 (UTC), ou `None` si le noyau
+/// n'a pas l'heure (`NotSupported` : le chargeur ne l'a pas transmise).
+/// Capacité : aucune (`clock_now(Utc)`).
+pub fn utc_ns() -> Option<u64> {
+    basalte_sys::clock_now(CLOCK_UTC).ok()
+}
+
+/// Mot d'attente du fil qui dort : personne ne le réveille, seule
+/// l'échéance de `futex_wait` met fin à l'attente.
+static SLEEP_WORD: AtomicU32 = AtomicU32::new(0);
+
+/// Endort le fil au moins `duration` (horloge monotone ; le noyau réveille
+/// au battement de sa minuterie, donc jusqu'à un battement de plus).
+/// Capacité : aucune — `futex_wait` sur un mot du processus, avec une
+/// échéance absolue. Un réveil avant l'échéance relance l'attente ; un
+/// refus du noyau autre que l'échéance (aucun n'est attendu) fait céder le
+/// cœur (`thread_yield`) jusqu'à l'échéance : jamais de panique, jamais de
+/// retour avant l'heure.
+pub fn sleep(duration: Duration) {
+    let until = deadline(monotonic_ns(), duration);
+    while monotonic_ns() < until {
+        match basalte_sys::futex_wait(&SLEEP_WORD, 0, until) {
+            Ok(()) | Err(Error::TimedOut | Error::WouldBlock) => {}
+            Err(_) => basalte_sys::thread_yield(),
+        }
+    }
+}
+
+/// Cède le cœur. Capacité : aucune (`thread_yield`).
+pub fn yield_now() {
+    basalte_sys::thread_yield();
 }
 
 /// Alloue sur le tas de `std`. Capacités : `memory_create` débite le

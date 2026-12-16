@@ -15,20 +15,21 @@ Classement : **bloquant** (le jalon aval ne peut pas être prouvé sans),
 **à préciser** (une phrase de conception suffit). Le « jalon où
 l'ajouter » est le plus tôt possible sans défaire un jalon livré.
 
-## État au 2026-12-16 (Pyrite 0.2.0, Basalte `ceb59d2`, v0.10.1)
+## État au 2026-12-16 (Pyrite 0.2.1, Basalte `f033be2`, v0.11.0)
 
 Le dépôt Silex a été découpé : le noyau, ses crates de `rt`
 (`basalte-abi`, `basalte-sys`…) et le chargeur d'exécutables
 (`basalte-elf`) sont dans **Basalte** ; `silex-spawn` n'existe dans aucun
 dépôt.
 
-| N° | État | Dépôt | Contournement en 0.2.0 |
+| N° | État | Dépôt | Contournement |
 |---|---|---|---|
-| A3 | **manque** : `basalte-elf::pie` refuse `PT_TLS` (`ElfError::ThreadLocal`) ; existent déjà `thread_set_tls` (`FS_BASE` par fil) et les futex | Basalte | `std` sans `#[thread_local]` (variante d'un seul fil) ; aucun fil ; `std-tls` reporté |
-| A8 | **manque** : `basalte-abi`, `basalte-arch`, `basalte-heap`, `basalte-manifest`, `basalte-sys` sans fonctionnalité `rustc-dep-of-std` ; `basalte-sys` définit `_start` et `#[panic_handler]` sans option pour s'en passer | Basalte | correctif `toolchain/amont/basalte-0001-rustc-dep-of-std.patch`, appliqué à une copie (`target/basalte-std`) ; à retirer dès que Basalte le publie |
-| Bloc de démarrage | **en partie** : le bloc de départ d'un service (`basalte-manifest::start`) donne ses capacités et leurs poignées ; manquent arguments, environnement, espace de noms, graine (jalon 3.1 de Silex, `silex-spawn`) | Basalte, Silex | un programme `std` est un service lancé par `init` ; `args()` et `vars()` vides |
+| A3 | **fourni** par Basalte 0.11.0 (`f033be2`) : `PT_TLS` accepté par `basalte-elf::pie`, bloc du fil initial posé par `init` (variante II, `fs:0` lui-même, `fs:8`/`fs:16` = `.eh_frame_hdr`) ; pas encore employé par la `std` | Basalte | `std` sans `#[thread_local]` (variante d'un seul fil) jusqu'au jalon 4.3 ; `std-tls` reporté |
+| A8 | **fourni** par Basalte 0.11.0 (`f033be2`) : fonctionnalité `rustc-dep-of-std` sur `basalte-abi`, `-arch`, `-heap`, `-manifest`, `-sys`, sans `_start` ni gestionnaire de panique sous elle ; épinglé depuis Pyrite 0.2.1 | Basalte | aucun : le correctif provisoire de Pyrite est retiré |
+| Bloc de démarrage | **en partie** : le bloc de départ d'un service (`basalte-manifest::start`) donne ses capacités et leurs poignées ; manquent arguments, environnement, espace de noms, graine, numéro du processus (jalon 3.1 de Silex, `silex-spawn`) | Basalte, Silex | un programme `std` est un service lancé par `init` ; `args()` et `vars()` vides ; `process::id()` rend 0 |
 
-Demandes précises :
+Demandes précises (A3 et A8 satisfaites par Basalte 0.11.0, gardées pour
+mémoire) :
 
 - **A3 (Basalte)** : accepter `PT_TLS` dans `basalte-elf::pie` (taille,
   alignement ≤ 4 Kio, `.tdata` dans un segment chargé, `p_memsz ≥

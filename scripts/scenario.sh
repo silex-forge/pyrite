@@ -15,6 +15,8 @@
 # Basalte (`cargo xtask image`, `cargo xtask esp`) dans la copie épinglée
 # target/basalte : `init`, le noyau et le chargeur sont ceux de la même
 # révision que `basalte-sys`. Noyau livré, sans appels de développement.
+# La machine est démarrée et le journal jugé par `pyrite-banc`
+# (crates/pyrite-banc), sur le banc QEMU commun `gres-banc` de Grès.
 #
 # Usage : scripts/scenario.sh <std-hello|std-panique> [--sans-kvm]
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
@@ -26,7 +28,6 @@ root="$PWD"
 name="${1:?usage : scripts/scenario.sh <std-hello|std-panique> [--sans-kvm]}"
 kvm=1
 [[ "${2:-}" == "--sans-kvm" ]] && kvm=0
-[[ -w /dev/kvm ]] || kvm=0
 
 case "$name" in
     std-hello)
@@ -35,6 +36,7 @@ case "$name" in
             "std: hello from std"
             "std: 1 + 2 + ... + 100 = 5050 (100 values on the heap)"
             "std: unsupported: fs thread args env"
+            "std: time: sleep 1 ms, Instant, SystemTime, process::id"
             "std: bye"
             "init: all checks passed"
         )
@@ -73,59 +75,21 @@ mkdir -p "$work/esp"
         --image "$work/boot.img" --out "$work/esp"
 )
 
-code="${PYRITE_OVMF_CODE:-/usr/share/edk2/x64/OVMF_CODE.4m.fd}"
-vars="${PYRITE_OVMF_VARS:-/usr/share/edk2/x64/OVMF_VARS.4m.fd}"
-[[ -f "$code" && -f "$vars" ]] || {
-    echo "OVMF introuvable (PYRITE_OVMF_CODE, PYRITE_OVMF_VARS)" >&2
-    exit 1
-}
-cp "$vars" "$work/ovmf-vars.fd"
-if ((kvm)); then
-    # APIC local émulé par QEMU sous KVM (constat de l'assemblage : sinon
-    # un processeur endormi par `hlt` n'est parfois pas réveillé).
-    accel=(-machine q35,kernel-irqchip=split -cpu host,la57=off -accel kvm)
-    mode="avec KVM"
-else
-    accel=(-machine q35 -cpu max,la57=off)
-    mode="sans KVM"
-fi
-serial="$work/serie.log"
-status=0
-timeout 180 qemu-system-x86_64 "${accel[@]}" -m 256M -smp 1 \
-    -drive "if=pflash,format=raw,readonly=on,file=$code" \
-    -drive "if=pflash,format=raw,file=$work/ovmf-vars.fd" \
-    -drive "format=raw,file=fat:rw:$work/esp" \
-    -serial "file:$serial" \
-    -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-    -no-reboot -display none -monitor none -net none || status=$?
-
-# Journal relu borné : un programme qui écrirait sans fin n'emplit rien.
-[[ -f "$serial" && ! -L "$serial" ]] || {
-    echo "journal série absent : $serial" >&2
-    exit 1
-}
-log="$(head -c 1048576 "$serial")"
-failed=0
+# La machine et le jugement : pyrite-banc, sur le banc commun gres-banc
+# (OVMF par PYRITE_OVMF_CODE et PYRITE_OVMF_VARS, sinon les chemins
+# connus ; journal série relu borné).
+args=(--esp "$work/esp" --travail "$work" --sortie "$exit_expected" --delai 180)
+((kvm)) || args+=(--sans-kvm)
 for line in "${expected[@]}"; do
-    if ! grep -qF -- "$line" <<<"$log"; then
-        echo "absent du journal : $line" >&2
-        failed=1
-    fi
+    args+=(--attendu "$line")
 done
 for line in "${refused[@]}"; do
-    if grep -qF -- "$line" <<<"$log"; then
-        echo "interdit au journal : $line" >&2
-        failed=1
-    fi
+    args+=(--interdit "$line")
 done
-if ((status != exit_expected)); then
-    echo "QEMU a fini avec $status ($exit_expected attendu)" >&2
-    failed=1
-fi
-if ((failed)); then
-    echo "--- fin du journal ($serial)" >&2
-    tail -n 30 <<<"$log" >&2
-    echo "$name ($mode) : ÉCHEC" >&2
+cargo build -q --locked -p pyrite-banc
+if target/debug/pyrite-banc "${args[@]}"; then
+    echo "$name : réussi"
+else
+    echo "$name : ÉCHEC (journal : $work/serie.log)" >&2
     exit 1
 fi
-echo "$name ($mode) : réussi"

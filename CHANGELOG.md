@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.1 — 2026-12-16 · « L'heure sans panique »
+
+Basalte 0.11.0 épinglé, le banc commun de Grès, et la `std` qui ne panique plus sur le temps.
+
+- **Basalte `f033be2` (0.11.0) épinglé** (`basalte.rev`) : il publie la fonctionnalité `rustc-dep-of-std` (exigence A8) et accepte `PT_TLS` (A3, pas encore employé). Le correctif provisoire `toolchain/amont/basalte-0001-rustc-dep-of-std.patch` et la copie corrigée `target/basalte-std` sont retirés : `std` prend `basalte-sys` dans la copie épinglée intacte (`target/basalte`).
+- **Défaut corrigé** : `Instant::now`, `SystemTime::now`, `thread::sleep` et `process::id` paniquaient (« time not implemented on this platform », vu sous QEMU avant le correctif). Nouveau correctif `toolchain/patches/0006-silex-temps-sommeil-pid.patch` :
+  - `Instant` sur l'horloge monotone du noyau (`clock_now`, aucune capacité), jamais en recul même si le noyau refusait une lecture ;
+  - `SystemTime` sur son heure UTC ; `UNIX_EPOCH` si le chargeur ne l'a pas transmise ;
+  - `sleep` par `futex_wait` avec échéance absolue sur un mot du processus (aucune capacité) : jamais de retour avant l'heure, un refus inattendu du noyau fait céder le cœur jusqu'à l'échéance ; `yield_now` par `thread_yield` ;
+  - `process::id()` rend 0 : Basalte ne donne à un processus aucun numéro de lui-même (demande ajoutée au bloc de démarrage, `docs/exigences-amont.md`).
+- `silex-rt-std` : module `time` (échéances saturées, une durée au-delà de l'horloge devient « aucune échéance »), essayé sur l'hôte et sous Miri ; `sys` : `monotonic_ns`, `utc_ns`, `sleep`, `yield_now`, chacun avec la capacité qu'il emploie.
+- **Banc commun** : les scénarios QEMU sont démarrés et jugés par `pyrite-banc`, nouvel outil de l'hôte sur `gres-banc` (Grès v0.4.1, dépendance git au tag) ; `scripts/scenario.sh` ne compose plus que l'image. Lecture des options et jugement du journal (lignes attendues, interdites, code de sortie) essayés sur l'hôte et sous Miri.
+- Scénario `std-hello` : une ligne de plus, `std: time: sleep 1 ms, Instant, SystemTime, process::id`.
+- Intégration continue : `.github/workflows/ci.yml` joue la porte complète sans KVM (conteneur Arch Linux, QEMU et OVMF du système).
+- Preuves : `std-hello` rouge avant le correctif (panique de `Instant::now` au journal), vert après ; `std-hello` et `std-panique` avec et sans KVM sur le banc commun ; porte verte.
+- README, conception (É4, 9.1 et 9.2), exigences amont, `NOTICE` à jour.
+
 ## 0.2.0 — 2026-12-16 · « Bonjour depuis std »
 
 Jalon 4.1 par la voie légère : la cible `x86_64-unknown-silex` et une `std` minimale. Un programme Rust ordinaire, construit sur l'hôte, tourne sur Basalte sous QEMU.

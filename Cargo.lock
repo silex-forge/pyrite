@@ -4,21 +4,21 @@ version = 4
 
 [[package]]
 name = "basalte-abi"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "rustc-std-workspace-core",
 ]
 
 [[package]]
 name = "basalte-arch"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "rustc-std-workspace-core",
 ]
 
 [[package]]
 name = "basalte-heap"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "basalte-arch",
  "rustc-std-workspace-core",
@@ -26,19 +26,55 @@ dependencies = [
 
 [[package]]
 name = "basalte-manifest"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "rustc-std-workspace-core",
 ]
 
 [[package]]
 name = "basalte-sys"
-version = "0.10.1"
+version = "0.11.0"
 dependencies = [
  "basalte-abi",
  "basalte-heap",
  "basalte-manifest",
  "rustc-std-workspace-core",
+]
+
+[[package]]
+name = "gres-banc"
+version = "0.4.1"
+source = "git+https://github.com/silex-forge/gres?tag=v0.4.1#a01418032cce52f65f500a68e2e8333540590ce4"
+dependencies = [
+ "gres-crc32",
+ "gres-gpt",
+ "gres-secu",
+]
+
+[[package]]
+name = "gres-crc32"
+version = "0.4.1"
+source = "git+https://github.com/silex-forge/gres?tag=v0.4.1#a01418032cce52f65f500a68e2e8333540590ce4"
+
+[[package]]
+name = "gres-gpt"
+version = "0.4.1"
+source = "git+https://github.com/silex-forge/gres?tag=v0.4.1#a01418032cce52f65f500a68e2e8333540590ce4"
+dependencies = [
+ "gres-crc32",
+ "gres-secu",
+]
+
+[[package]]
+name = "gres-secu"
+version = "0.4.1"
+source = "git+https://github.com/silex-forge/gres?tag=v0.4.1#a01418032cce52f65f500a68e2e8333540590ce4"
+
+[[package]]
+name = "pyrite-banc"
+version = "0.2.1"
+dependencies = [
+ "gres-banc",
 ]
 
 [[package]]
@@ -49,7 +85,7 @@ checksum = "aa9c45b374136f52f2d6311062c7146bff20fec063c3f5d46a410bd937746955"
 
 [[package]]
 name = "silex-rt-std"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "basalte-sys",
  "rustc-std-workspace-core",

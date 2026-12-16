@@ -15,9 +15,8 @@ Les sources de `library/` elles-mêmes ne sont pas dans ce dépôt : elles
 viennent du composant `rust-src` de la chaîne épinglée, au moment de la
 construction (scripts/std.sh).
 
-`toolchain/amont/basalte-0001-rustc-dep-of-std.patch` modifie le dépôt
-Basalte (MIT OR Apache-2.0, les auteurs de Silex), appliqué sur une copie
-seulement, jamais sur le dépôt.
+`pyrite-banc`, outil de l'hôte, dépend de `gres-banc` (dépôt Grès,
+MIT OR Apache-2.0, les auteurs de Silex), pris à son tag publié.
 
 Les autres projets tiers cités (rustc_codegen_cranelift, wild, Motor
 OS…) le sont par référence, sans copie de leur code.

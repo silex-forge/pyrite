@@ -1,0 +1,151 @@
+diff --git a/std/src/sys/process/mod.rs b/std/src/sys/process/mod.rs
+index 46f4ebf..d8e0fd4 100644
+--- a/std/src/sys/process/mod.rs
++++ b/std/src/sys/process/mod.rs
+@@ -15,6 +15,12 @@ cfg_select! {
+         mod motor;
+         use motor as imp;
+     }
++    target_os = "silex" => {
++        #[expect(dead_code)]
++        mod unsupported;
++        mod silex;
++        use silex as imp;
++    }
+     _ => {
+         mod unsupported;
+         use unsupported as imp;
+diff --git a/std/src/sys/process/silex.rs b/std/src/sys/process/silex.rs
+new file mode 100644
+index 0000000..db92e97
+--- /dev/null
++++ b/std/src/sys/process/silex.rs
+@@ -0,0 +1,13 @@
++//! Silex : aucun lancement de processus avant le jalon 4.4 (`Unsupported`,
++//! variante générique), et pas de numéro de processus : Basalte ne nomme
++//! pas un processus pour lui-même, et le bloc de démarrage de Silex qui le
++//! porterait n'existe pas encore. `process::id()` rend 0, sans panique.
++
++pub use super::unsupported::{
++    ChildPipe, Command, CommandArgs, EnvKey, ExitCode, ExitStatus, ExitStatusError, Process, Stdio,
++    output, read_output,
++};
++
++pub fn getpid() -> u32 {
++    0
++}
+diff --git a/std/src/sys/thread/mod.rs b/std/src/sys/thread/mod.rs
+index 9816981..1bc33cf 100644
+--- a/std/src/sys/thread/mod.rs
++++ b/std/src/sys/thread/mod.rs
+@@ -88,6 +88,13 @@ cfg_select! {
+         ))]
+         pub use unsupported::set_name;
+     }
++    target_os = "silex" => {
++        mod silex;
++        pub use silex::{sleep, yield_now};
++        #[expect(dead_code)]
++        mod unsupported;
++        pub use unsupported::{Thread, available_parallelism, current_os_id, set_name, DEFAULT_MIN_STACK_SIZE};
++    }
+     target_os = "vexos" => {
+         mod vexos;
+         pub use vexos::{sleep, sleep_until, yield_now};
+diff --git a/std/src/sys/thread/silex.rs b/std/src/sys/thread/silex.rs
+new file mode 100644
+index 0000000..d020478
+--- /dev/null
++++ b/std/src/sys/thread/silex.rs
+@@ -0,0 +1,13 @@
++//! Silex : un seul fil en 0.2.x (création de fils : jalon 4.3). Dormir et
++//! céder le cœur passent par `silex_rt_std::sys` (aucune capacité :
++//! `futex_wait` avec échéance, `thread_yield`).
++
++use crate::time::Duration;
++
++pub fn sleep(dur: Duration) {
++    silex_rt_std::sys::sleep(dur)
++}
++
++pub fn yield_now() {
++    silex_rt_std::sys::yield_now()
++}
+diff --git a/std/src/sys/time/mod.rs b/std/src/sys/time/mod.rs
+index 6cd1850..3da3893 100644
+--- a/std/src/sys/time/mod.rs
++++ b/std/src/sys/time/mod.rs
+@@ -26,6 +26,10 @@ cfg_select! {
+         mod unix;
+         use unix as imp;
+     }
++    target_os = "silex" => {
++        mod silex;
++        use silex as imp;
++    }
+     target_os = "vexos" => {
+         mod vexos;
+         #[expect(unused)]
+diff --git a/std/src/sys/time/silex.rs b/std/src/sys/time/silex.rs
+new file mode 100644
+index 0000000..f926ee0
+--- /dev/null
++++ b/std/src/sys/time/silex.rs
+@@ -0,0 +1,57 @@
++//! Silex : `Instant` sur l'horloge monotone du noyau, `SystemTime` sur son
++//! heure UTC. Les lectures passent par `silex_rt_std::sys` (aucune
++//! capacité : `clock_now`).
++//!
++//! Sans heure transmise au noyau par le chargeur, `SystemTime::now()` rend
++//! `UNIX_EPOCH` (le 1ᵉʳ janvier 1970) : l'appel ne peut pas échouer, et ne
++//! panique pas.
++
++use crate::time::Duration;
++
++#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
++pub struct Instant(Duration);
++
++#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
++pub struct SystemTime(Duration);
++
++pub const UNIX_EPOCH: SystemTime = SystemTime(Duration::from_secs(0));
++
++impl Instant {
++    pub fn now() -> Instant {
++        Instant(Duration::from_nanos(silex_rt_std::sys::monotonic_ns()))
++    }
++
++    pub fn checked_sub_instant(&self, other: &Instant) -> Option<Duration> {
++        self.0.checked_sub(other.0)
++    }
++
++    pub fn checked_add_duration(&self, other: &Duration) -> Option<Instant> {
++        Some(Instant(self.0.checked_add(*other)?))
++    }
++
++    pub fn checked_sub_duration(&self, other: &Duration) -> Option<Instant> {
++        Some(Instant(self.0.checked_sub(*other)?))
++    }
++}
++
++impl SystemTime {
++    pub const MAX: SystemTime = SystemTime(Duration::MAX);
++
++    pub const MIN: SystemTime = SystemTime(Duration::ZERO);
++
++    pub fn now() -> SystemTime {
++        SystemTime(Duration::from_nanos(silex_rt_std::sys::utc_ns().unwrap_or(0)))
++    }
++
++    pub fn sub_time(&self, other: &SystemTime) -> Result<Duration, Duration> {
++        self.0.checked_sub(other.0).ok_or_else(|| other.0 - self.0)
++    }
++
++    pub fn checked_add_duration(&self, other: &Duration) -> Option<SystemTime> {
++        Some(SystemTime(self.0.checked_add(*other)?))
++    }
++
++    pub fn checked_sub_duration(&self, other: &Duration) -> Option<SystemTime> {
++        Some(SystemTime(self.0.checked_sub(*other)?))
++    }
++}

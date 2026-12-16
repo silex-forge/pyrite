@@ -15,6 +15,7 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod line;
+pub mod time;
 
 #[cfg(target_os = "silex")]
 pub mod sys;

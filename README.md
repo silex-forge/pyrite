@@ -9,12 +9,13 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.2.0 — cible `x86_64-unknown-silex` et `std` minimale.** Un
+**État : 0.2.1 — cible `x86_64-unknown-silex` et `std` minimale.** Un
 programme Rust ordinaire (`println!`, `Vec`, `String`) se construit sur
 l'hôte pour Silex et tourne sous QEMU dans une image de Basalte, avec et
 sans KVM. Cette `std` est minimale : sortie standard vers le journal du
-noyau, tas, fin et `abort` ; fichiers, fils, temps, processus et réseau
-ne sont pas encore pris en charge (liste dans la
+noyau, tas, fin et `abort`, horloges (`Instant`, `SystemTime`) et
+`sleep` ; fichiers, fils, processus et réseau ne sont pas encore pris en
+charge (liste dans la
 [conception](docs/design/etape-4-bibliotheque-standard.md), 9.2).
 `rustc` lui-même n'est pas encore reconstruit (voie légère, jalon 5.1).
 
@@ -23,19 +24,23 @@ ne sont pas encore pris en charge (liste dans la
 Prérequis : la chaîne Rust épinglée (`rust-toolchain.toml`, avec
 `rust-src`), la *nightly* de Miri (`nightly-2026-12-06`, composant
 `miri`), `qemu-system-x86_64`, OVMF, `readelf`, et les dépôts frères
-`basalte` et `galet` à côté de celui-ci (sinon leurs dépôts publics).
+`basalte` et `galet` à côté de celui-ci (sinon leurs dépôts publics) ;
+`pyrite-banc` prend `gres-banc` au tag publié de Grès (accès réseau à la
+première construction). L'intégration continue
+(`.github/workflows/ci.yml`) joue la porte complète sans KVM.
 
 | Commande | Effet |
 |---|---|
 | `scripts/basalte.sh [--build]` | copies de Basalte à la révision de `basalte.rev` sous `target/` ; avec `--build`, son chargeur et ses outils |
 | `scripts/std.sh [exemples/<programme>]` | `core`, `alloc`, `std` corrigées (`toolchain/patches/`) et le programme, pour la cible |
 | `scripts/cible.sh` | compare la spécification de la cible lue par `rustc` au fichier attendu |
-| `scripts/scenario.sh std-hello\|std-panique [--sans-kvm]` | image de Basalte avec le programme, démarrée sous QEMU, journal vérifié |
+| `scripts/scenario.sh std-hello\|std-panique [--sans-kvm]` | image de Basalte avec le programme, démarrée sous QEMU et journal jugé par `pyrite-banc` (banc commun `gres-banc` de Grès) |
 | `scripts/porte.sh` | porte de qualité complète (format, clippy, essais, Miri, cible, scénarios avec et sans KVM) |
 
 Organisation : `toolchain/` (spécification de la cible, série de
-correctifs de `library/`, correctif provisoire de Basalte), `crates/silex-rt-std`
-(ce que `std` prend à Silex : départ, journal, tas, sortie), `exemples/`
+correctifs de `library/`), `crates/silex-rt-std`
+(ce que `std` prend à Silex : départ, journal, tas, sortie, horloges),
+`crates/pyrite-banc` (banc des scénarios QEMU, outil de l'hôte), `exemples/`
 (programmes pour la cible), `essais/` (manifestes d'`init` des
 scénarios), `scripts/`.
 
@@ -92,8 +97,9 @@ refuse toute instruction touchant un registre XMM.
 
 Les versions de Pyrite suivent les jalons : 0.1.0 est la conception, le
 jalon 4.N livre 0.(1+N).0, le jalon 5.N livre 0.(6+N).0. Le jalon 4.1 est livré en voie légère
-(0.2.0) : sans fils ni `thread_local!` natif, en attente des exigences
-amont A3 et A8 ([`docs/exigences-amont.md`](docs/exigences-amont.md)).
+(0.2.0, puis 0.2.1 : horloges et `sleep`, Basalte 0.11.0 épinglé) : sans
+fils ni `thread_local!` natif, prévus au jalon 4.3 ; A3 et A8 sont fournies
+par Basalte 0.11.0 ([`docs/exigences-amont.md`](docs/exigences-amont.md)).
 
 | Jalon | Version | Contenu |
 |---|---|---|

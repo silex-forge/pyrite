@@ -6,13 +6,13 @@
 # à part, par `scripts/std.sh` (voir docs/design/etape-4-bibliotheque-standard.md, 9).
 [workspace]
 resolver = "3"
-members = ["crates/silex-rt-std"]
+members = ["crates/pyrite-banc", "crates/silex-rt-std"]
 # Les copies de Basalte (scripts/basalte.sh) ont leur propre espace de
 # travail et leurs propres règles.
 exclude = ["target"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/silex-forge/pyrite"

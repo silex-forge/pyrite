@@ -1,0 +1,17 @@
+[package]
+name = "pyrite-banc"
+description = "Banc des scénarios QEMU de Pyrite (outil de l'hôte, jamais embarqué) : démarre une partition de démarrage par gres-banc, puis juge le journal série et le code de sortie"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Le banc QEMU commun de Silex (OVMF, machine q35 avec ou sans KVM,
+# journal série borné, port de sortie 0xf4), à sa version publiée.
+gres-banc = { git = "https://github.com/silex-forge/gres", tag = "v0.4.1" }
+
+[lints]
+workspace = true

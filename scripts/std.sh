@@ -25,7 +25,7 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 program_dir="${1:-exemples/hello}"
 
-# `std` prend `basalte-sys` dans la copie corrigée de Basalte.
+# `std` prend `basalte-sys` dans la copie épinglée de Basalte.
 scripts/basalte.sh
 
 sysroot="$(rustc --print sysroot)"
