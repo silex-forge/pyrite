@@ -23,8 +23,6 @@
 //! puis `std: bye` sur `stderr` et la fin avec 0. Tout écart finit avec 1,
 //! la raison au journal.
 
-#![feature(silex_ext)]
-
 use std::io::{ErrorKind, Read, Write};
 use std::os::silex::process::ExitStatusExt;
 use std::process::{Command, Stdio};

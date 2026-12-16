@@ -1,0 +1,89 @@
+diff --git a/std/src/fs.rs b/std/src/fs.rs
+index 9643d3f..a598a61 100644
+--- a/std/src/fs.rs
++++ b/std/src/fs.rs
+@@ -37,6 +37,10 @@
+         target_env = "sgx",
+         target_os = "xous",
+         target_os = "trusty",
++        // Silex : ces essais demandent des liens symboliques et un
++        // dossier temporaire inscriptible (`fs`), ou un interpréteur de
++        // commandes Unix (`process`) ; les essais de std/tests passent.
++        target_os = "silex",
+     ))
+ ))]
+ mod tests;
+diff --git a/std/src/net/tcp.rs b/std/src/net/tcp.rs
+index dac568e..7350b80 100644
+--- a/std/src/net/tcp.rs
++++ b/std/src/net/tcp.rs
+@@ -7,6 +7,8 @@
+         all(target_os = "wasi", target_env = "p1"),
+         target_os = "xous",
+         target_os = "trusty",
++        // Silex : pas de réseau.
++        target_os = "silex",
+     ))
+ ))]
+ mod tests;
+diff --git a/std/src/net/udp.rs b/std/src/net/udp.rs
+index 5da6b38..e7892b6 100644
+--- a/std/src/net/udp.rs
++++ b/std/src/net/udp.rs
+@@ -6,6 +6,8 @@
+         target_env = "sgx",
+         target_os = "xous",
+         target_os = "trusty",
++        // Silex : pas de réseau.
++        target_os = "silex",
+     ))
+ ))]
+ mod tests;
+diff --git a/std/src/os/raw/tests.rs b/std/src/os/raw/tests.rs
+index f41a22e..ecebe26 100644
+--- a/std/src/os/raw/tests.rs
++++ b/std/src/os/raw/tests.rs
+@@ -1,4 +1,5 @@
+-#![cfg(not(all(windows, target_env = "msvc")))]
++// Silex : `libc` n'y définit aucun type C.
++#![cfg(not(any(all(windows, target_env = "msvc"), target_os = "silex")))]
+ 
+ use crate::any::TypeId;
+ 
+diff --git a/std/src/process.rs b/std/src/process.rs
+index 321b68b..2e2f7a5 100644
+--- a/std/src/process.rs
++++ b/std/src/process.rs
+@@ -157,6 +157,10 @@
+         target_os = "xous",
+         target_os = "trusty",
+         target_os = "hermit",
++        // Silex : ces essais demandent des liens symboliques et un
++        // dossier temporaire inscriptible (`fs`), ou un interpréteur de
++        // commandes Unix (`process`) ; les essais de std/tests passent.
++        target_os = "silex",
+     ))
+ ))]
+ mod tests;
+diff --git a/std/src/sys/pal/silex/mod.rs b/std/src/sys/pal/silex/mod.rs
+index 3618202..2f5e187 100644
+--- a/std/src/sys/pal/silex/mod.rs
++++ b/std/src/sys/pal/silex/mod.rs
+@@ -21,6 +21,9 @@ pub mod futex;
+ /// des fils qu'elle crée). Aucun appel au noyau. Posé même pour
+ /// `panic = abort` (la crate `unwind` est toujours là ; rien ne la lit
+ /// alors) : `-Zbuild-std-features` ne dit pas toujours `panic-unwind`.
++/// Absent des essais unitaires de `std` (`cfg(test)`) : leur exécutable
++/// démarre par la `std` de la chaîne, comme `_start`.
++#[cfg(not(test))]
+ mod eh_unwinding {
+     pub(crate) struct EhFrameFinder;
+     pub(crate) static EH_FRAME_SETTINGS: EhFrameFinder = EhFrameFinder;
+@@ -75,6 +78,7 @@ extern "C" fn silex_start(word: u64) -> ! {
+ /// Nom du fil courant pour le relais de faute de `silex_rt_std` (« thread
+ /// '<nom>' has overflowed its stack ») : copié dans `buf`, longueur
+ /// rendue. Aucun appel au noyau.
++#[cfg(not(test))]
+ fn current_thread_name(buf: &mut [u8]) -> usize {
+     crate::thread::with_current_name(|name| {
+         let name = name.unwrap_or("<unknown>").as_bytes();

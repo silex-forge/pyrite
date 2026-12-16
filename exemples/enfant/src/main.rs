@@ -16,8 +16,6 @@
 //!   `stdout`, hérité du parent (journal transmis, ou relais du parent).
 //! - `wait` : attend sur `stdin`, que le parent ne ferme pas.
 
-#![feature(silex_ext)]
-
 use std::hint::black_box;
 use std::io::{Read, Write};
 

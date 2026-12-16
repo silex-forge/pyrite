@@ -1,8 +1,20 @@
+diff --git a/std/src/sys/paths/mod.rs b/std/src/sys/paths/mod.rs
+index b5a4395..fec15fa 100644
+--- a/std/src/sys/paths/mod.rs
++++ b/std/src/sys/paths/mod.rs
+@@ -48,7 +48,6 @@ cfg_select! {
+         use windows as imp;
+     }
+     target_os = "silex" => {
+-        mod unsupported;
+         mod silex;
+         use silex as imp;
+     }
 diff --git a/std/src/sys/paths/silex.rs b/std/src/sys/paths/silex.rs
-index ea88ab4..dd41964 100644
+index ea88ab4..781ddae 100644
 --- a/std/src/sys/paths/silex.rs
 +++ b/std/src/sys/paths/silex.rs
-@@ -1,15 +1,79 @@
+@@ -1,15 +1,89 @@
  //! Silex : le dossier courant, reçu au lancement (bloc de lancement ; `/`
  //! pour un service lancé par `init`), gardé par le processus ; `chdir`
  //! vérifie auprès du service de fichiers que la cible est un dossier. Les
@@ -17,7 +29,6 @@ index ea88ab4..dd41964 100644
 -    JoinPathsError, SplitPaths, current_exe, home_dir, join_paths, split_paths, temp_dir,
 -};
 -use crate::io;
-+pub use super::unsupported::{current_exe, home_dir};
 +use crate::ffi::{OsStr, OsString};
  use crate::path::{Path, PathBuf};
  use crate::sync::Mutex;
@@ -79,6 +90,17 @@ index ea88ab4..dd41964 100644
 +}
 +
 +impl crate::error::Error for JoinPathsError {}
++
++/// Silex n'a pas de chemin d'exécutable (les programmes sont des noms de
++/// l'image de démarrage).
++pub fn current_exe() -> io::Result<PathBuf> {
++    crate::sys::pal::unsupported()
++}
++
++/// Silex n'a pas de dossier personnel.
++pub fn home_dir() -> Option<PathBuf> {
++    None
++}
 +
 +/// Aucune capacité : `TMPDIR` de l'environnement du processus, sinon
 +/// `/tmp` ; comme sous Unix, le dossier peut ne pas exister.

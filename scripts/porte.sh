@@ -14,7 +14,7 @@
 #    `libc` ni C), sans `PT_INTERP`, avec un `PT_TLS` (variables locales
 #    des fils, que le chargeur de Basalte accepte depuis 0.11.0) et leurs
 #    en-têtes de programme dans le premier segment (`std` y lit le modèle
-#    du bloc de chaque fil) ;
+#    du bloc de chaque fil), vérifiés par scripts/conformes.sh ;
 # 7. scénarios QEMU `std-hello`, `std-panique`, `std-fs`, `std-fils` (1 et
 #    4 cœurs), `std-pile`, `std-unwind`, `std-process` et
 #    `std-process-relais` (qui lancent `std-enfant`), avec KVM (s'il est là) et sans KVM, jugés par
@@ -28,7 +28,9 @@
 #    (scripts/essais-tous.sh), mêmes issues essai par essai hors écarts
 #    écrits (essais/exclusions.txt) ; un essai qui échoue exprès
 #    (`--ignored`) rend 101 et `FAILED` ;
-# 9. dossiers de construction sous 10 Gio.
+# 9. dossiers de construction sous 10 Gio, hors de la chaîne de Pyrite
+#    (target/chaine, scripts/chaine.sh, qui a sa porte :
+#    scripts/porte-chaine.sh).
 #
 # Usage : scripts/porte.sh
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
@@ -79,39 +81,7 @@ step "std et exemples pour la cible"
 for example in exemples/*/; do
     scripts/std.sh "$example"
 done
-for elf in target/exemples/x86_64-unknown-silex/release/{std-{hello,panique,fs,fils,pile,unwind,process,enfant},pyrite-lanceur}; do
-    header="$(readelf -hW "$elf")"
-    segments="$(readelf -lW "$elf")"
-    undefined="$(readelf -sW "$elf" | awk '$7 == "UND" && $8 != ""')"
-    grep -q 'DYN (' <<<"$header" || {
-        echo "$elf : pas un exécutable indépendant de la position" >&2
-        exit 1
-    }
-    if grep -q 'INTERP' <<<"$segments"; then
-        echo "$elf : segment PT_INTERP" >&2
-        exit 1
-    fi
-    grep -q '^ *TLS ' <<<"$segments" || {
-        echo "$elf : pas de segment PT_TLS" >&2
-        exit 1
-    }
-    # `PHDR` dans le premier `LOAD`, à l'adresse 0 : `std` lit les en-têtes
-    # de programme à `__ehdr_start`.
-    awk '$1 == "LOAD" { print $3; exit }' <<<"$segments" | grep -qx '0x0000000000000000' || {
-        echo "$elf : premier segment pas à l'adresse 0" >&2
-        exit 1
-    }
-    if [[ -n "$undefined" ]]; then
-        echo "$elf : symboles indéfinis :" >&2
-        echo "$undefined" >&2
-        exit 1
-    fi
-    if strings "$elf" | grep -q "$HOME"; then
-        echo "$elf : contient un chemin de la machine de construction" >&2
-        exit 1
-    fi
-    echo "$elf : $(stat -c %s "$elf") octets, conforme"
-done
+scripts/conformes.sh
 
 for scenario in std-hello std-panique std-fs std-fils std-pile std-unwind std-process std-process-relais; do
     step "scénario $scenario"
@@ -138,8 +108,9 @@ grep -q '^test tests::fails_on_purpose ... FAILED' target/essais/echec.txt || {
 echo "échec voulu : rapporté, cargo test en échec"
 
 step "taille des dossiers de construction"
-used="$(du -sk target | cut -f1)"
-echo "target : $((used / 1024)) Mio"
+# Sans la chaîne de Pyrite (target/chaine, scripts/chaine.sh), à part.
+used="$(du -sk --exclude=target/chaine target | cut -f1)"
+echo "target, hors chaîne : $((used / 1024)) Mio"
 ((used < 10 * 1024 * 1024)) || {
     echo "target dépasse 10 Gio" >&2
     exit 1

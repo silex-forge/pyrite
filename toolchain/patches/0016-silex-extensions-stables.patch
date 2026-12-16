@@ -1,0 +1,105 @@
+diff --git a/std/src/os/silex.rs b/std/src/os/silex.rs
+index 88b76a5..c76c331 100644
+--- a/std/src/os/silex.rs
++++ b/std/src/os/silex.rs
+@@ -7,23 +7,27 @@
+ //! 256). Un enfant ne reçoit que les poignées qu'on lui donne, jamais plus
+ //! de droits que le parent n'en tient (le noyau refuse).
+ 
+-#![unstable(feature = "silex_ext", issue = "none")]
++// Stables dans la `std` de Pyrite : les programmes de Silex s'en servent
++// sans RUSTC_BOOTSTRAP avec la chaîne de Pyrite (scripts/chaine.sh).
++#![stable(feature = "silex_ext", since = "1.96.0")]
+ 
++#[stable(feature = "silex_ext", since = "1.96.0")]
+ pub mod io {
+     //! Poignées du noyau.
+ 
+     /// Une poignée du noyau, propre à ce processus.
+-    #[unstable(feature = "silex_ext", issue = "none")]
++    #[stable(feature = "silex_ext", since = "1.96.0")]
+     pub type RawHandle = u64;
+ 
+     /// Ce qui a une poignée du noyau.
+-    #[unstable(feature = "silex_ext", issue = "none")]
++    #[stable(feature = "silex_ext", since = "1.96.0")]
+     pub trait AsRawHandle {
+         /// La poignée, qui reste à `self`.
++        #[stable(feature = "silex_ext", since = "1.96.0")]
+         fn as_raw_handle(&self) -> RawHandle;
+     }
+ 
+-    #[unstable(feature = "silex_ext", issue = "none")]
++    #[stable(feature = "silex_ext", since = "1.96.0")]
+     impl AsRawHandle for crate::process::Child {
+         /// La poignée du processus enfant (droit `MANAGE`).
+         fn as_raw_handle(&self) -> RawHandle {
+@@ -32,6 +36,7 @@ pub mod io {
+     }
+ }
+ 
++#[stable(feature = "silex_ext", since = "1.96.0")]
+ pub mod env {
+     //! Le bloc de lancement.
+ 
+@@ -39,12 +44,13 @@ pub mod env {
+ 
+     /// La poignée que le lanceur a donnée sous le nom `name`, s'il l'a
+     /// fait. Aucun appel au noyau.
+-    #[unstable(feature = "silex_ext", issue = "none")]
++    #[stable(feature = "silex_ext", since = "1.96.0")]
+     pub fn named_handle(name: &str) -> Option<RawHandle> {
+         silex_rt_std::sys::named_handle(name)
+     }
+ }
+ 
++#[stable(feature = "silex_ext", since = "1.96.0")]
+ pub mod process {
+     //! Lancer avec des capacités.
+ 
+@@ -52,19 +58,21 @@ pub mod process {
+     use crate::sys::{AsInner, AsInnerMut};
+ 
+     /// Ce que `Command` a de plus sur Silex.
+-    #[unstable(feature = "silex_ext", issue = "none")]
++    #[stable(feature = "silex_ext", since = "1.96.0")]
+     pub trait CommandExt {
+         /// Donne à l'enfant la poignée `handle` de ce processus, sous le
+         /// nom `name` (1 à 31 octets ASCII visibles), avec les droits
+         /// `rights` (au plus ceux que ce processus tient).
++        #[stable(feature = "silex_ext", since = "1.96.0")]
+         fn grant(&mut self, name: &str, handle: RawHandle, rights: u64) -> &mut Self;
+ 
+         /// Quota de mémoire de l'enfant, en octets, pris sur celui de ce
+         /// processus (16 Mio par défaut).
++        #[stable(feature = "silex_ext", since = "1.96.0")]
+         fn quota(&mut self, bytes: u64) -> &mut Self;
+     }
+ 
+-    #[unstable(feature = "silex_ext", issue = "none")]
++    #[stable(feature = "silex_ext", since = "1.96.0")]
+     impl CommandExt for crate::process::Command {
+         fn grant(&mut self, name: &str, handle: RawHandle, rights: u64) -> &mut Self {
+             self.as_inner_mut().grant(crate::sys::process::ExtraGrant {
+@@ -82,17 +90,19 @@ pub mod process {
+     }
+ 
+     /// Ce que `ExitStatus` a de plus sur Silex.
+-    #[unstable(feature = "silex_ext", issue = "none")]
++    #[stable(feature = "silex_ext", since = "1.96.0")]
+     pub trait ExitStatusExt {
+         /// Vecteur et adresse de la faute dont l'enfant est mort (14 :
+         /// faute de page), s'il est mort d'une faute.
++        #[stable(feature = "silex_ext", since = "1.96.0")]
+         fn fault(&self) -> Option<(u8, u64)>;
+ 
+         /// Vrai si l'enfant a été tué (`Child::kill`, ou son parent).
++        #[stable(feature = "silex_ext", since = "1.96.0")]
+         fn killed(&self) -> bool;
+     }
+ 
+-    #[unstable(feature = "silex_ext", issue = "none")]
++    #[stable(feature = "silex_ext", since = "1.96.0")]
+     impl ExitStatusExt for crate::process::ExitStatus {
+         fn fault(&self) -> Option<(u8, u64)> {
+             self.as_inner().fault()

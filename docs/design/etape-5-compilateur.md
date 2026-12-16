@@ -318,6 +318,52 @@ propriétaire en est informé.
 À la fin de l'étape : Silex est un **système minimal viable** — il se
 construit lui-même.
 
+### 11.1 La chaîne croisée (0.7.0)
+
+Préalable du jalon 5.1, livré en 0.7.0 (`scripts/chaine.sh`) : Rust
+1.96.0 reconstruit par `x.py` **pour l'hôte**, avec la cible
+`x86_64-unknown-silex` intégrée et la `std` de Silex, lié à rustup sous
+le nom `pyrite`. Il remplace la voie légère de l'étape 4 (conception de
+l'étape 4, 9.1) pour qui veut une chaîne sans `RUSTC_BOOTSTRAP` ; la
+voie légère reste celle de la CI. Rien ici ne tourne encore sur Silex.
+
+- **Sources** : l'archive officielle `rustc-1.96.0-src.tar.xz` (somme
+  SHA-256 écrite dans le script), qui porte LLVM et les crates vendues :
+  la construction ne télécharge que l'archive et le compilateur
+  d'amorçage (1.95.0) de `x.py`.
+- **Correctifs du compilateur** (`toolchain/compilateur/`, un fichier,
+  six fichiers touchés) : la cible (`spec/targets/x86_64_unknown_silex.rs`,
+  `Os::Silex`) ; `bootstrap` (cible absente du compilateur d'amorçage,
+  pas de compilateur C, `compiler-builtins-mem`, `rust-lld` lié
+  directement) ; `rustdoc` (nom du système). Les correctifs de `library/`
+  sont ceux de la voie légère (`toolchain/patches/`).
+- **Réglages** (`toolchain/bootstrap.toml`) : LLVM construit depuis ses
+  sources pour X86 seul (`download-ci-llvm` refusé : les artefacts
+  de la CI de Rust ne restent servis que quelques mois), sans révision dans ses chaînes de version (sinon `rust-lld`
+  l'écrit dans chaque exécutable) ; `rust-lld` ; `cargo` lié à ses
+  bibliothèques natives construites depuis leurs sources (l'OpenSSL de
+  l'hôte, 4.x, est trop récent pour `openssl-sys`) ; avertissements
+  refusés ; canal `stable` (celui de l'archive) : un programme ne peut
+  rien demander d'instable, d'où `std::os::silex` stable dans la `std`
+  de Pyrite.
+- **Coût mesuré** (construction complète depuis l'archive, 12 cœurs,
+  plafond de 24 Gio) : 1 395 s (23 min) en tout, dont LLVM 832 s, LLD
+  57 s, `rustc` et `std` de l'étape 1 environ 290 s, `cargo` 123 s ;
+  mémoire : 8,9 Gio au plus pour les processus (11,1 Gio avec le cache de
+  fichiers du groupe de contrôle) ; disque : 12,9 Gio (archive 231 Mio,
+  sources dépaquetées 4,2 Gio, construction 8,5 Gio, dont LLVM 3,4 Gio).
+  Un changement de correctif de `library/` : 79 s (sources recopiées
+  par `rsync --checksum`, seul ce qui change est refait). Loin des
+  « 30GB+ » redoutés (étape 4, 9.1) : une seule étape, une cible de LLVM,
+  ni documentation ni outils hors `cargo`.
+- **Preuves** (`scripts/porte-chaine.sh`) : même spécification que
+  `toolchain/x86_64-unknown-silex.attendu.json` ; exemples construits
+  sans `RUSTC_BOOTSTRAP` ni `-Zbuild-std`, conformes ; scénarios avec et
+  sans KVM ; essais Rust des crates ; essais unitaires de `std` par
+  `x.py test` (étape 4, 9.5).
+- **Pas encore** : `rustc` pour Silex (hôte `x86_64-unknown-silex`,
+  Cranelift, statique), `wild`, `silex-pe` — la suite du jalon 5.1.
+
 ## 12. Laissé aux plans
 
 - Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.

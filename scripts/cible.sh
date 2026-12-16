@@ -19,3 +19,21 @@ if ! diff -u toolchain/x86_64-unknown-silex.attendu.json target/spec.json; then
     exit 1
 fi
 echo "cible : spécification conforme au fichier attendu"
+
+# Avec la chaîne de Pyrite (PYRITE_CHAINE=1, scripts/chaine.sh) : la cible
+# intégrée au compilateur doit donner la même spécification.
+if [[ "${PYRITE_CHAINE:-0}" == 1 ]]; then
+    RUSTC_BOOTSTRAP=1 rustup run pyrite rustc -Zunstable-options --print target-spec-json \
+        --target x86_64-unknown-silex >target/spec-integree.json
+    python3 -I - toolchain/x86_64-unknown-silex.attendu.json target/spec-integree.json <<'PY'
+import json, sys
+expected, got = (json.load(open(path)) for path in sys.argv[1:3])
+if expected != got:
+    keys = sorted(set(expected) | set(got))
+    for key in keys:
+        if expected.get(key) != got.get(key):
+            print(f"  {key} : attendu {expected.get(key)!r}, lu {got.get(key)!r}", file=sys.stderr)
+    sys.exit("cible : la cible intégrée à la chaîne diffère du fichier attendu")
+print("cible : la cible intégrée à la chaîne de Pyrite donne la même spécification")
+PY
+fi

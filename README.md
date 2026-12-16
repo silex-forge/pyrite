@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.6.2 — `std` qui passe les essais de `core`, `alloc` et `std`.** Un programme Rust
+**État : 0.7.0 — la chaîne de Pyrite, reconstruite par `x.py`.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -33,7 +33,19 @@ de `core` (2 446), d'`alloc` (1 660), les essais d'intégration de `std`
 et 4 cœurs et sans KVM, quatre machines QEMU à la fois. Écrire des fichiers, l'espace de noms et
 le réseau ne sont pas encore pris en charge (liste dans la
 [conception](docs/design/etape-4-bibliotheque-standard.md), 9.2).
-`rustc` lui-même n'est pas encore reconstruit (voie légère, jalon 5.1).
+
+Depuis 0.7.0, **la chaîne de Pyrite** : Rust 1.96.0 reconstruit sur
+l'hôte par `x.py` depuis l'archive de sources officielle, avec la cible
+`x86_64-unknown-silex` intégrée au compilateur, la `std` de Silex,
+`cargo` et `rust-lld` (`scripts/chaine.sh`, liée à rustup sous le nom
+`pyrite`). Avec elle, `cargo +pyrite build --target
+x86_64-unknown-silex` construit un programme pour Silex **sans
+`RUSTC_BOOTSTRAP`** ni `-Zbuild-std`, `std::os::silex` compris ;
+exemples, scénarios et essais Rust passent avec elle comme avec la voie
+légère, et les essais unitaires de `std` tournent sous Silex (`x.py
+test`). Une construction complète prend environ 22 min sur 12 cœurs et
+13 Gio de disque. `rustc` ne tourne pas encore **sur** Silex (suite du
+jalon 5.1).
 
 ## Construire et essayer
 
@@ -44,7 +56,10 @@ Prérequis : la chaîne Rust épinglée (`rust-toolchain.toml`, avec
 leurs dépôts publics) ;
 `pyrite-banc` prend `gres-banc` au tag publié de Grès (accès réseau à la
 première construction). L'intégration continue
-(`.github/workflows/ci.yml`) joue la porte complète sans KVM.
+(`.github/workflows/ci.yml`) joue la porte complète sans KVM. La chaîne
+de Pyrite demande en plus `cmake`, `ninja`, un compilateur C++ et
+`python3` (construction de LLVM), et l'accès à static.rust-lang.org
+(archive de sources, compilateur d'amorçage).
 
 | Commande | Effet |
 |---|---|
@@ -60,9 +75,13 @@ première construction). L'intégration continue
 | `scripts/cible.sh` | compare la spécification de la cible lue par `rustc` au fichier attendu |
 | `scripts/scenario.sh <scénario> [--sans-kvm] [--smp <n>]` | image de Basalte avec le programme (`std-hello`, `std-panique`, `std-fs`, `std-fils`, `std-pile`, `std-unwind`, `std-process`, `std-process-relais`), démarrée sous QEMU sur n cœurs et journal jugé par `pyrite-banc` (banc commun `gres-banc` de Grès) |
 | `scripts/porte.sh` | porte de qualité complète (format, clippy, essais, Miri, cible, scénarios et essais Rust sous Silex avec et sans KVM) |
+| `scripts/chaine.sh [--pose \| --essais]` | la chaîne de Pyrite : archive de sources 1.96.0 vérifiée et corrigée sous `target/chaine`, `x.py build` de `library` (hôte et Silex) et de `cargo`, liée à rustup sous le nom `pyrite` ; avec `--essais`, `x.py test library/std` sous Silex |
+| `PYRITE_CHAINE=1 scripts/std.sh …` | la même chose que `scripts/std.sh`, par la chaîne de Pyrite (`cargo +pyrite`, cible intégrée, sans `RUSTC_BOOTSTRAP`) ; vaut aussi pour `scenario.sh`, `essais.sh`, `essais-tous.sh`, `cible.sh` |
+| `scripts/porte-chaine.sh` | porte de la chaîne (locale) : chaîne à jour, cible intégrée, exemples, scénarios avec et sans KVM, essais Rust et essais de `std` par `x.py`, avec la chaîne |
 
 Organisation : `toolchain/` (spécification de la cible, série de
-correctifs de `library/`), `crates/silex-rt-std`
+correctifs de `library/`, correctifs du compilateur dans
+`toolchain/compilateur/`, `bootstrap.toml` de la chaîne), `crates/silex-rt-std`
 (ce que `std` prend à Silex : départ, journal, tas, sortie, horloges,
 fichiers, fils, attentes, relais de faute, lancement, tuyaux),
 `crates/pyrite-banc` (banc des scénarios QEMU, outil de l'hôte), `exemples/`
@@ -135,8 +154,8 @@ apporté le bloc de lancement, le chargeur `spawn`, le relais de faute
 | [4.2](docs/plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | fichiers, environnement, temps (livré en partie : temps, fichiers en lecture seule ; écriture et environnement à suivre) |
 | [4.3](docs/plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | fils, synchronisation, déroulement, aléa (livré ; débordement de pile dit et `available_parallelism` depuis 0.5.0) |
 | [4.4](docs/plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | processus, tuyaux, `std::os::silex` (livré ; journal et fichiers transmis à l'enfant depuis 0.5.1 ; espace de noms après Ardoise 0.16.0) |
-| [4.5](docs/plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0, 0.6.1 | exécuteur de tests, tests de `std`, crates ordinaires (livré : `coretests`, `alloctests`, essais d'intégration de `std`, `memchr`, `hashbrown`, `regex`, `serde_json`… ; essais unitaires de `std` avec `x.py`, étape 5) |
-| [5.1](docs/plans/etape-5-1-rustc-construit-sur-l-hote.md) | 0.7.0 | `rustc` pour Silex construit sur l'hôte ; décisions mesurées |
+| [4.5](docs/plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0, 0.6.1 | exécuteur de tests, tests de `std`, crates ordinaires (livré : `coretests`, `alloctests`, essais d'intégration de `std`, `memchr`, `hashbrown`, `regex`, `serde_json`… ; essais unitaires de `std` avec `x.py` depuis 0.7.0) |
+| [5.1](docs/plans/etape-5-1-rustc-construit-sur-l-hote.md) | 0.7.0, suite | `rustc` pour Silex construit sur l'hôte ; décisions mesurées (0.7.0 : la chaîne croisée par `x.py`, livré ; `rustc` sur Silex à suivre) |
 | [5.2](docs/plans/etape-5-2-hello-world-sur-silex.md) | 0.8.0 | « hello world » compilé sur Silex |
 | [5.3](docs/plans/etape-5-3-macros-assembleur-edit.md) | 0.9.0 | macros procédurales en processus, assembleur, éditeur `edit` |
 | [5.4](docs/plans/etape-5-4-sbuild-premier-crate-du-noyau.md) | 0.10.0 | `sbuild` ; premier crate `no_std` du noyau construit sur Silex |

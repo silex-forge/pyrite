@@ -1,7 +1,9 @@
 # Écarts voulus entre l'hôte et Silex dans les essais des crates, avec
 # leur raison (scripts/essais.sh). La crate est `<nom>-<version>` pour
 # une crate de crates.io, `coretests`, `alloctests` ou `stdtests` pour les
-# essais de la bibliothèque de Rust (scripts/bibliotheque.sh). Format :
+# essais de la bibliothèque de Rust (scripts/bibliotheque.sh), `std` pour
+# les essais unitaires de `std` que lance la chaîne de Pyrite
+# (scripts/chaine.sh --essais, avec ceux de `stdtests`). Format :
 #   <crate> absent <essai> <raison>
 #     l'essai n'est compilé que sur l'hôte ; il est retiré de la liste de
 #     l'hôte avant la comparaison.
@@ -33,3 +35,5 @@ stdtests absent test_decompositions_unix cfg(unix ou wasi) dans l'essai
 stdtests absent test_iter_debug cfg(unix ou wasi) dans l'essai
 stdtests absent test_unix_absolute cfg(unix ou wasi) dans l'essai
 stdtests saute instant_monotonic_concurrent 8 fils × 5 000 000 lectures de l'horloge, chacune un appel au noyau (clock_now) : 0,18 µs avec KVM sans KPTI, 7,9 µs sous émulation avec KPTI sans PCID (314 s), plus de 600 s sur l'exécuteur de la CI (KVM imbriqué, KPTI sans PCID) ; lenteur, pas défaut de std (demande A24) ; même contrôle à 20 000 lectures par fil dans exemples/essais-std
+std saute net::socket_addr::tests::to_socket_addr_str résout aussi « localhost » : Silex n'a pas de réseau, la résolution de noms rend « non pris en charge »
+std saute net::socket_addr::tests::to_socket_addr_str_u16 même raison que to_socket_addr_str

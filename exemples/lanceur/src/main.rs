@@ -14,8 +14,6 @@
 //! - Enfin `pyrite-run: exit <code>` (ou 101 pour un programme mort d'une
 //!   faute ou tué, après une ligne qui le dit), et il finit avec 0.
 
-#![feature(silex_ext)]
-
 use std::io::{BufRead, BufReader, Read};
 use std::os::silex::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, Stdio};

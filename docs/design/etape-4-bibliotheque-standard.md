@@ -207,7 +207,7 @@ compilateur stable tel que distribué. Trois routes :
 | Route | Ce qu'elle demande | Avis |
 |---|---|---|
 | A. `cargo -Zbuild-std` sur une *nightly* épinglée, sources de `library/` corrigées, cible décrite en JSON | une *nightly* pour construire chaque programme de Silex | rapide à itérer ; **contraire à la règle** pour tout ce qui est livré |
-| B. **Chaîne d'outils reconstruite** depuis les sources de la version stable épinglée (aujourd'hui 1.96.0) + une série de correctifs (`toolchain/patches/`, dans Pyrite : cible dans `rustc_target`, un fichier `silex.rs` par module de `library/std/src/sys/` plus `sys/pal/silex/mod.rs` — Q1 —, `unwind`), construite par `x.py` sur l'hôte, liée par `rustup toolchain link silex` | une construction de `rustc` (longue : à mesurer, de l'ordre de l'heure) à chaque changement de `std` hors boucle rapide | **retenue** : mêmes sources que la stable ; et l'étape 5 l'exige de toute façon pour construire `rustc` pour Silex |
+| B. **Chaîne d'outils reconstruite** depuis les sources de la version stable épinglée (aujourd'hui 1.96.0) + une série de correctifs (`toolchain/patches/`, dans Pyrite : cible dans `rustc_target`, un fichier `silex.rs` par module de `library/std/src/sys/` plus `sys/pal/silex/mod.rs` — Q1 —, `unwind`), construite par `x.py` sur l'hôte, liée par `rustup toolchain link pyrite` (fait en 0.7.0, `scripts/chaine.sh`) | une construction de `rustc` (longue : à mesurer, de l'ordre de l'heure) à chaque changement de `std` hors boucle rapide | **retenue** : mêmes sources que la stable ; et l'étape 5 l'exige de toute façon pour construire `rustc` pour Silex |
 | C. Faire accepter la cible en amont (niveau 3) | une revue en amont ; les utilisateurs d'une cible de niveau 3 construisent quand même `std` par A | à faire plus tard pour réduire la série de correctifs ; ne règle pas la question ; demande de publier la couche de `rt` utilisée par `std` (Q2) |
 
 **Décision : B pour tout ce qui est livré, vérifié par `cargo xtask
@@ -279,7 +279,7 @@ Les scénarios QEMU sont démarrés et jugés par `pyrite-banc`
 de Grès (règle « Grès d'abord ») ; seule la composition de l'image reste
 aux commandes de Basalte (`cargo xtask image`, `cargo xtask esp`).
 
-### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.6.2)
+### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.7.0)
 
 Tenu à jour à chaque version. « `Unsupported` » : l'appel rend
 `io::ErrorKind::Unsupported`, sans panique. « panique » : comportement
@@ -308,7 +308,7 @@ journal, puis `abort`, code `EXIT_PANIC`).
 | `std::process::Command` : `spawn`, `status`, `output`, `wait`, `try_wait`, `kill`, `id`, `args`, `env`, `env_clear`, `current_dir`, `Stdio::piped`, `null`, `inherit` | **pris en charge** depuis 0.5.0 (9.4) : le programme est un nom de l'image de démarrage (capacité `boot-image`) ou un chemin lu par `std::fs` ; arguments, environnement et chemins en UTF-8 (sinon `InvalidInput`) ; quota de l'enfant pris sur celui du parent (16 Mio par défaut) | — |
 | `Stdio::from(File)`, `Stdio::from(ChildStdout)` (le tuyau d'un enfant vers un autre), `std::io::pipe()`, `ChildStdout::try_clone` | `Unsupported` | non prévu en 4.4 |
 | `std::process::id` | **pris en charge** depuis 0.5.0 : identifiant donné par le noyau (`process_status`, page `PROCESS_STATUS_ID`) ; 0 si le noyau refuse | — |
-| `std::net` | `Unsupported` | étape 7 |
+| `std::net` | `Unsupported`, résolution de noms comprise (`ToSocketAddrs` d'un nom d'hôte ; une adresse écrite en chiffres est lue sans réseau) | étape 7 |
 | `std::io::stdin` | le tuyau que le parent a relié (`Stdio::piped()`) ; vide sinon (lit 0 octet ; `Stdio::inherit()` ne transmet pas l'entrée du parent) | — |
 | `std::random`, clés de `HashMap` | `rdrand` (aucun appel au noyau) ; sans lui, `abort` pour `random`, compteur de cycles pour les clés de `HashMap` (qui ne protègent alors que des collisions provoquées) | — |
 | `panic = unwind`, `catch_unwind` | **pris en charge** depuis 0.4.0 pour un programme construit avec `panic = unwind` (la cible le prend par défaut ; les exemples restent en `abort` sauf `std-unwind`) : crate `unwinding` (comme Xous), tables de `.eh_frame_hdr` lues au bloc de contrôle du fil ; panique dans un destructeur pendant un déroulement : `abort` | — |
@@ -425,10 +425,12 @@ lancement `basalte-manifest::launch`, appel 32
   tampon de messages, ou celle d'une place), écrit le débordement au
   journal sans prendre de verrou (au tuyau de `stderr` sans journal) avec
   le nom du fil que `std` lui donne, puis `abort`.
-- **`std::os::silex`** (instable, `silex_ext`) : `io::RawHandle`,
-  `AsRawHandle` pour `Child`, `env::named_handle`,
-  `process::CommandExt::{grant, quota}`, `process::ExitStatusExt::{fault,
-  killed}`.
+- **`std::os::silex`** (instable, `silex_ext`, jusqu'en 0.6.2 ; stable
+  depuis 0.7.0, `since = "1.96.0"`, correctif 0016, pour que les
+  programmes de Silex s'en servent avec la chaîne de Pyrite sans
+  `RUSTC_BOOTSTRAP`) : `io::RawHandle`, `AsRawHandle` pour `Child`,
+  `env::named_handle`, `process::CommandExt::{grant, quota}`,
+  `process::ExitStatusExt::{fault, killed}`.
 
 ### 9.5 Essais Rust sous Silex (depuis 0.6.0, complété en 0.6.1)
 
@@ -500,12 +502,22 @@ la libc.
 reprend les cibles d'essai du manifeste de `std` (une ligne ajoutée :
 `#![feature(sync_poison_mod)]`, qui manque à `tests/sync/lib.rs` hors
 de `x.py`). Construits sur l'hôte avec `RUSTC_BOOTSTRAP=1`. Les essais
-unitaires de `std` (`src/**/tests.rs`) ne sont pas lancés : ils
-demandent de construire `std` elle-même comme crate d'essai à côté de la
-`std` de la cible (ce que fait `x.py` avec sa propre étape), hors de
-portée de la voie légère (9.1) ; ils reviennent avec la construction
-par `x.py` de l'étape 5. Les essais de documentation non plus
-(`cargo test --doc` pour la cible, avec le `runner`, n'est pas essayé).
+unitaires de `std` (`src/**/tests.rs`) demandent de construire `std`
+elle-même comme crate d'essai à côté de la `std` de la cible, ce que
+fait `x.py` et que la voie légère (9.1) ne peut pas : ils tournent
+depuis 0.7.0 avec la chaîne de Pyrite (`scripts/chaine.sh --essais`,
+`x.py test library/std --target x86_64-unknown-silex`, exécuteur
+`scripts/silex-run.sh`) : 315 essais unitaires et les essais de
+`std/tests`, les mêmes sautés que pour `stdtests` et deux de plus
+(résolution de « localhost », 9.2). Le correctif 0015 retire pour Silex,
+comme pour Xous, Trusty ou WASI, les modules d'essais qui ne s'y
+compilent pas : `fs` (liens symboliques, dossier temporaire
+inscriptible), `process` (interpréteur de commandes Unix), `net::tcp`
+et `net::udp` (pas de réseau), `os::raw` (`libc` sans types C). `x.py`
+demande à libtest une sortie JSON (`-Z unstable-options`), refusée sans
+`RUSTC_BOOTSTRAP` dans l'environnement du programme essayé : l'exécuteur
+retire ces options et `x.py` juge sur le code de sortie. Les essais de
+documentation ne sont pas lancés (`--no-doc`).
 
 Les essais de la `std` ont trouvé deux paniques de la `std` de Silex,
 corrigées en 0.6.1 : `env::temp_dir()` et `env::split_paths()`
@@ -566,5 +578,5 @@ tourne sur Silex.
 - Interface exacte attendue par la variante *futex* de `std` (`futex_wait` avec échéance, `futex_wake` un ou tous).
 - Crate `unwinding` : licence, fonctionnement avec `std`, prise en charge par `library/unwind`.
 - Disponibilité de `RDRAND` sous QEMU TCG et avec `-cpu` par défaut.
-- Mécanisme d'amorçage de `x.py` (fonctionnalités instables sur ses propres sources) et durée d'une construction complète.
+- Mécanisme d'amorçage de `x.py` (fonctionnalités instables sur ses propres sources) et durée d'une construction complète : **tranché en 0.7.0** (conception de l'étape 5, 11.1 : 23 min sur 12 cœurs, 12,9 Gio).
 - Détection d'un débordement de pile (page de garde) pour afficher `stack overflow` (Q14, exigence amont A9).

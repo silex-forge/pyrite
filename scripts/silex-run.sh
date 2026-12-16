@@ -20,14 +20,36 @@
 #
 # Usage : scripts/silex-run.sh <exécutable> [arguments…]
 set -euo pipefail
-# Lancé par Cargo pendant `cargo test` pour la cible : ses réglages de
-# construction (dossier cible, drapeaux, `library/` corrigée) ne valent pas
-# pour le banc ni pour les commandes de Basalte.
-unset CARGO_TARGET_DIR CARGO_ENCODED_RUSTFLAGS RUSTFLAGS RUSTC_BOOTSTRAP \
-    __CARGO_TESTS_ONLY_SRC_ROOT CARGO_TARGET_X86_64_UNKNOWN_SILEX_RUNNER
+# Lancé par Cargo pendant `cargo test` pour la cible, directement
+# (scripts/std.sh) ou sous `x.py test` (scripts/chaine.sh) : ses réglages
+# de construction (dossier cible, drapeaux, compilateur, `library/`
+# corrigée, bibliothèques de l'étape 1 dans LD_LIBRARY_PATH) ne valent pas
+# pour le banc ni pour les commandes de Basalte, construites par la chaîne
+# épinglée.
+while read -r name; do
+    case "$name" in
+    CARGO_HOME) ;;
+    CARGO_* | __CARGO_* | RUSTC* | RUSTDOC* | RUSTFLAGS* | RUSTUP_TOOLCHAIN | LD_LIBRARY_PATH) unset "$name" ;;
+    esac
+done < <(compgen -e)
 root="$(cd "$(dirname "$0")/.." && pwd)"
 elf="$(realpath "${1:?usage : scripts/silex-run.sh <exécutable> [arguments…]}")"
 shift
+# `x.py test` demande à libtest une sortie JSON (`-Z unstable-options
+# --format json`), que libtest ne donne que si RUSTC_BOOTSTRAP est dans
+# l'environnement du programme essayé : sous Silex, il n'y est pas, et le
+# journal coupe les longues lignes. Ces options sont retirées ; `x.py`
+# recopie la sortie ordinaire telle quelle et juge sur le code de sortie.
+kept=()
+while (($#)); do
+    if [[ "$1" == -Z && "${2:-}" == unstable-options ]] || [[ "$1" == --format && "${2:-}" == json ]]; then
+        shift 2
+        continue
+    fi
+    kept+=("$1")
+    shift
+done
+set -- "${kept[@]}"
 
 launcher="$root/target/exemples/x86_64-unknown-silex/release/pyrite-lanceur"
 ardoised="$root/target/ardoise-services/x86_64-unknown-none/release/ardoised"
@@ -99,4 +121,10 @@ args=(--esp "$work/esp" --travail "$work" --sortie 33 --relais run
 args+=(--processeur-emule "max,la57=off,vendor=GenuineIntel")
 [[ "${PYRITE_SANS_KVM:-0}" == 1 ]] && args+=(--sans-kvm)
 (cd "$root" && cargo build -q --locked -p pyrite-banc)
-exec "$root/target/debug/pyrite-banc" "${args[@]}"
+# Le dossier de travail (image, ESP, journal de la machine) n'est gardé
+# qu'en cas d'échec : chaque exécutable d'essai en a un, et leurs noms
+# changent à chaque construction.
+code=0
+"$root/target/debug/pyrite-banc" "${args[@]}" || code=$?
+((code != 0)) || rm -rf "$work"
+exit "$code"

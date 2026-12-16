@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Porte de la chaîne de Pyrite (jalon 5.1), à passer avec la porte
+# ordinaire (scripts/porte.sh) avant chaque version qui touche la chaîne.
+# Locale seulement : la construction de la chaîne (LLVM, rustc) dépasse ce
+# qu'offre la CI ; la CI garde la voie légère.
+#
+# 1. chaîne construite ou à jour (scripts/chaine.sh), liée à rustup sous
+#    le nom `pyrite` ;
+# 2. la cible intégrée au compilateur donne la même spécification que
+#    toolchain/x86_64-unknown-silex.attendu.json (scripts/cible.sh) ;
+# 3. exemples construits par la chaîne **sans RUSTC_BOOTSTRAP** ni
+#    `-Zbuild-std` (`cargo +pyrite build --target x86_64-unknown-silex`),
+#    mêmes vérifications des exécutables que la porte ordinaire
+#    (scripts/conformes.sh) ;
+# 4. les scénarios QEMU de la porte ordinaire, avec KVM et sans KVM ;
+# 5. essais Rust sous Silex des crates de essais/crates.txt et de la
+#    bibliothèque de Rust, comme la porte ordinaire, avec KVM ;
+# 6. essais unitaires de `std` et essais de std/tests par `x.py test`
+#    (scripts/chaine.sh --essais), avec KVM.
+#
+# Usage : scripts/porte-chaine.sh
+# Commande lourde : sur une machine partagée, à lancer sous un plafond de
+# mémoire.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() { printf '\n== %s\n' "$*"; }
+
+# Un programme d'utilisateur ne demande rien d'instable à la chaîne.
+unset RUSTC_BOOTSTRAP
+export PYRITE_CHAINE=1
+
+step "chaîne"
+started="$(date +%s)"
+scripts/chaine.sh
+echo "chaîne : $(($(date +%s) - started)) s"
+
+step "cible intégrée"
+scripts/cible.sh
+
+step "exemples construits par la chaîne"
+for example in exemples/*/; do
+    scripts/std.sh "$example"
+done
+scripts/conformes.sh
+
+for scenario in std-hello std-panique std-fs std-fils std-pile std-unwind std-process std-process-relais; do
+    step "scénario $scenario (chaîne)"
+    scripts/scenario.sh "$scenario"
+    scripts/scenario.sh "$scenario" --sans-kvm
+done
+step "scénario std-fils sur 4 cœurs (chaîne)"
+scripts/scenario.sh std-fils --smp 4
+
+step "essais Rust sous Silex (chaîne)"
+started="$(date +%s)"
+scripts/essais-tous.sh --jobs 4 kvm
+echo "essais Rust sous Silex : $(($(date +%s) - started)) s"
+
+step "essais de std par x.py (chaîne)"
+started="$(date +%s)"
+scripts/chaine.sh --essais
+echo "essais de std par x.py : $(($(date +%s) - started)) s"
+
+printf '\nporte de la chaîne verte\n'

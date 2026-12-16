@@ -2,6 +2,28 @@
 
 Plan du jalon 5.1 · Règles communes : [etape-5-0-regles-communes.md](etape-5-0-regles-communes.md)
 
+**État (0.7.0)** : le jalon est découpé en versions publiables. La 0.7.0
+livre la tâche 0 (ci-dessous), préalable aux autres : la vraie chaîne
+reconstruite par `x.py` **sur l'hôte et pour l'hôte**, cible
+`x86_64-unknown-silex` intégrée au compilateur, `std` de Silex, `cargo`
+et `rust-lld` (`scripts/chaine.sh`, liée à rustup sous le nom `pyrite`) ;
+exemples, scénarios et essais Rust construits par elle sans
+`RUSTC_BOOTSTRAP` ; essais unitaires de `std` par `x.py test`
+(`scripts/chaine.sh --essais`) ; porte de la chaîne
+(`scripts/porte-chaine.sh`) ; coût mesuré (conception de l'étape 5,
+11.1). Les tâches 1 à 6 (`rustc` qui tourne sur Silex, Cranelift,
+`wild`, `silex-pe`, rapport) viennent dans les versions suivantes ; la
+numérotation 0.6.x ci-dessous, antérieure à la 0.6.0 livrée, est
+caduque.
+
+0. Chaîne croisée par `x.py` sur l'hôte : archive de sources 1.96.0
+   vérifiée, correctifs du compilateur (`toolchain/compilateur/` : cible
+   intégrée, `bootstrap`, `rustdoc`) et de `library/`
+   (`toolchain/patches/`), `toolchain/bootstrap.toml` ; même
+   spécification que `toolchain/x86_64-unknown-silex.attendu.json` ;
+   aucun chemin de la machine de construction dans les exécutables.
+   (0.7.0, livré)
+
 **Prouve** : la chaîne S1 se construit ; `rustc` tourne sur Silex ;
 chaque « à vérifier » d'É5 (14) est tranché par une mesure ; le point de
 décision de [`faisabilite.md`](../etude/faisabilite.md) (4.3, 4) est franchi ou déclenché.

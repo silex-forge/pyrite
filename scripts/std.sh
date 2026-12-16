@@ -18,6 +18,11 @@
 # target/exemples/x86_64-unknown-silex/.pyrite-sources) : Cargo ne le
 # verrait pas.
 #
+# Avec PYRITE_CHAINE=1, la chaîne reconstruite par `x.py`
+# (scripts/chaine.sh, liée à rustup sous le nom `pyrite`) remplace la voie
+# légère : cible intégrée, `std` déjà construite, ni `-Zbuild-std` ni
+# RUSTC_BOOTSTRAP ; les mêmes dossiers de sortie.
+#
 # Usage : scripts/std.sh [dossier d'un programme, défaut exemples/hello]
 #         scripts/std.sh <dossier d'une crate> --test [arguments de cargo test…]
 # Résultat : target/exemples/x86_64-unknown-silex/release/<programme> ;
@@ -89,6 +94,12 @@ sources="$(
         find crates/silex-rt-std -type f -not -path '*/target/*' -print0 |
             sort -z | xargs -0 sha256sum
         sha256sum basalte.rev ardoise.rev "$target_spec"
+        echo "chaîne ${PYRITE_CHAINE:-0}"
+        # La `std` de la chaîne : reconstruite sans que `rustc -vV` change,
+        # Cargo ne le verrait pas.
+        if [[ "${PYRITE_CHAINE:-0}" == 1 ]]; then
+            sha256sum "$(rustup run pyrite rustc --print sysroot)"/lib/rustlib/x86_64-unknown-silex/lib/*.rlib
+        fi
     } | sha256sum | cut -d' ' -f1
 )"
 if [[ ! -f "$objects/.pyrite-sources" || "$(cat "$objects/.pyrite-sources")" != "$sources" ]]; then
@@ -121,6 +132,14 @@ if [[ "$mode" == test ]]; then
     export CARGO_TARGET_X86_64_UNKNOWN_SILEX_RUNNER="$root/scripts/silex-run.sh"
 else
     command=(build)
+fi
+if [[ "${PYRITE_CHAINE:-0}" == 1 ]]; then
+    # Les essais de la chaîne : `test` est dans son sysroot.
+    exec env CARGO_ENCODED_RUSTFLAGS="$remap" \
+        RUSTUP_TOOLCHAIN=pyrite \
+        CARGO_TARGET_DIR="$root/target/exemples" \
+        cargo "${command[0]}" --manifest-path "$program_dir/Cargo.toml" --release \
+        --target x86_64-unknown-silex "${command[@]:1}"
 fi
 CARGO_ENCODED_RUSTFLAGS="$remap" \
     RUSTC_BOOTSTRAP=1 \

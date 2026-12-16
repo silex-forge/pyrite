@@ -74,7 +74,12 @@ env "${host_env[@]}" CARGO_TARGET_DIR="$root/target/essais-hote" \
     echo "essais $name : échec sur l'hôte" >&2
     exit 1
 }
-scripts/std.sh "$crate" --test "${selection[@]}" "${harness[@]}" >"$work/silex.txt" 2>&1 || {
+# Avec la chaîne de Pyrite (PYRITE_CHAINE=1), les essais de la
+# bibliothèque de Rust demandent aussi pour la cible ses fonctionnalités
+# instables ; la voie légère pose RUSTC_BOOTSTRAP d'elle-même.
+target_env=()
+[[ "${PYRITE_CHAINE:-0}" == 1 ]] && target_env=("${host_env[@]}")
+env "${target_env[@]}" scripts/std.sh "$crate" --test "${selection[@]}" "${harness[@]}" >"$work/silex.txt" 2>&1 || {
     grep -avE '^\s+(Compiling|Updating|Downloaded|Downloading|Finished)' "$work/silex.txt" | tail -40 >&2
     echo "essais $name : échec sous Silex ($mode)" >&2
     exit 1

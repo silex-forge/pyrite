@@ -1,0 +1,53 @@
+# Configuration de `x.py` pour la chaîne de Pyrite (scripts/chaine.sh) :
+# Rust 1.96.0 reconstruit sur l'hôte depuis l'archive de sources officielle,
+# avec la cible x86_64-unknown-silex intégrée au compilateur
+# (toolchain/compilateur/) et la `std` de Silex (toolchain/patches/).
+#
+# Canal « stable » (lu dans l'archive) : la chaîne produite ne demande
+# jamais RUSTC_BOOTSTRAP à ceux qui s'en servent.
+change-id = "ignore"
+
+[llvm]
+# LLVM construit depuis src/llvm-project de l'archive (les artefacts de la
+# CI de Rust ne sont plus servis pour une version de plus de quelques
+# mois), pour la seule architecture x86.
+download-ci-llvm = false
+targets = "X86"
+experimental-targets = ""
+ninja = true
+static-libstdcpp = true
+# Ni révision ni dépôt dans les chaînes de version de LLVM et de LLD :
+# l'arbre est sous le dépôt de Pyrite, et LLD écrirait sa révision du
+# moment dans chaque exécutable lié (`.comment`).
+build-config = { LLVM_APPEND_VC_REV = "OFF" }
+
+[build]
+host = ["x86_64-unknown-linux-gnu"]
+target = ["x86_64-unknown-linux-gnu", "x86_64-unknown-silex"]
+# rustc, std des deux cibles, cargo et rust-lld (l'éditeur de liens de la
+# cible Silex) ; ni documentation ni autres outils.
+extended = true
+tools = ["cargo", "src"]
+docs = false
+compiler-docs = false
+locked-deps = true
+vendor = true
+# `compiler_builtins` en Rust seul : la cible Silex n'a pas de
+# compilateur C.
+optimized-compiler-builtins = false
+# cargo lié à ses bibliothèques natives construites depuis leurs sources
+# (OpenSSL vendu compris) : l'OpenSSL de l'hôte peut être trop récent pour
+# openssl-sys.
+cargo-native-static = true
+description = "Pyrite"
+
+[rust]
+lld = true
+jemalloc = false
+remap-debuginfo = true
+deny-warnings = true
+
+[target.x86_64-unknown-silex]
+# Essais de `x.py test` pour la cible : sous QEMU par l'exécuteur de
+# Pyrite (chemin posé par scripts/chaine.sh).
+runner = "@RUNNER@"
