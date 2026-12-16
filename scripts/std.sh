@@ -109,10 +109,14 @@ remap+="$sep--remap-path-prefix=$library=/library"
 remap+="$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 if [[ "$mode" == test ]]; then
     # Ce que le `runner` emploie : Basalte et `ardoised` construits, le
-    # lanceur construit pour la cible.
-    scripts/basalte.sh --build
-    scripts/ardoise.sh --build
-    scripts/std.sh exemples/lanceur
+    # lanceur construit pour la cible. Déjà construits quand
+    # PYRITE_PREREQUIS_PRETS=1 (scripts/essais-tous.sh, qui lance plusieurs
+    # crates à la fois, les construit une seule fois avant).
+    if [[ "${PYRITE_PREREQUIS_PRETS:-0}" != 1 ]]; then
+        scripts/basalte.sh --build
+        scripts/ardoise.sh --build
+        scripts/std.sh exemples/lanceur
+    fi
     command=(test "$@")
     export CARGO_TARGET_X86_64_UNKNOWN_SILEX_RUNNER="$root/scripts/silex-run.sh"
 else

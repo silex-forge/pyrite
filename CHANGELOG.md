@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.1 — 2026-12-16 · « Les essais de core, alloc et std »
+
+Jalon 4.5 terminé, aux essais unitaires de `std` près (étape 5).
+
+- **Essais de la bibliothèque de Rust sous Silex** (`scripts/bibliotheque.sh`, pris dans `rust-src` de la chaîne épinglée) : `coretests` (2 446 essais, 1 absent sous Silex : `printf` de la libc), `alloctests` (1 660) et les essais d'intégration de `std` (458, crate `stdtests` qui reprend les cibles d'essai du manifeste de `std` ; une ligne ajoutée, `#![feature(sync_poison_mod)]`, qui manque à `tests/sync/lib.rs` hors de `x.py`). Les essais unitaires de `std` demandent `x.py` (étape 5).
+- **Crates ordinaires** ajoutées : `memchr` 2.8.3 (142 essais), `hashbrown` 0.17.2 (114), `regex` 1.13.2 (7, ceux de sa bibliothèque : ses essais d'intégration manquent à l'archive publiée), `regex-syntax` 0.8.12 (147), `serde_json` 1.0.154 (143). Hôte = Silex essai par essai.
+- **Dépendances d'essai corrigées pour Silex**, localement, publiées nulle part (`essais/crates-corrigees.txt`, `toolchain/crates/`, appliquées par `[patch.crates-io]`) : `getrandom` 0.2.16, 0.3.4, 0.4.3 (ne connaissaient pas Silex : `compile_error!` vu, puis branche `rdrand` comme la `std` de Silex), `atty` 0.2.14 (aucun `is` hors Unix et Windows), `stacker` 0.1.25 (pile de secours par l'allocateur au lieu de `mmap`).
+- **Écarts écrits** (`essais/exclusions.txt`) : essais `absent` (compilés sur l'hôte seulement, `cfg(unix)`) et `saute` (sautés des deux côtés : écriture de fichiers, réseau, chemin de l'exécutable, plus de 64 fils, essais qui supposent Windows hors Unix…), chacun avec sa raison. `scripts/essais.sh` refuse tout essai en échec sous Silex.
+- **Défauts de `std` trouvés par ces essais et corrigés**, rouge vu dans `exemples/essais-std` : `env::temp_dir()` et `env::split_paths()` paniquaient (`TMPDIR` ou `/tmp`, listes à la Unix ; correctif 0013), `Instant::now() - durée` débordait dans la première minute de la machine (origine placée 2³² s avant le démarrage ; correctif 0014).
+- **Plusieurs machines à la fois** : `scripts/essais-tous.sh --jobs <n>` (prérequis construits une fois), configurations `kvm`, `tcg`, `kvm-smp4`, `tcg-smp4` ; `scripts/essais.sh --smp <cœurs>`. Dans la porte : quatre machines, avec KVM sur 1 et 4 cœurs et sans KVM, 811 s pour les 12 crates.
+- **Processeur émulé** : `pyrite-banc --processeur-emule <modèle>` (essai rouge puis vert) ; l'exécuteur prend `max` qui se dit Intel sans KVM, car `getrandom` refuse le `RDRAND` du `max` de QEMU, qui se dit AMD de famille 6 (les essais de `memchr` échouaient sans KVM).
+- **Demande amont A23** (Basalte) : débit de journal accordé par le manifeste, ou canal de sortie propre à l'exécuteur d'essais ; le lanceur cadence encore sa sortie à 1 900 octets par seconde.
+- Conception (9.2, 9.5, jalons), plan 4.5, README et exigences amont à jour.
+
 ## 0.6.0 — 2026-12-16 · « Des essais Rust sous Silex »
 
 Jalon 4.5, en partie : `cargo test` d'une crate tourne sous Silex.

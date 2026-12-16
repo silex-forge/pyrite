@@ -1,0 +1,16 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -153,6 +153,13 @@
+     is_msys && is_pty
+ }
+ 
++/// Silex (Pyrite, correctif local) : ni terminal ni `isatty`, un flux
++/// n'est jamais un terminal.
++#[cfg(target_os = "silex")]
++pub fn is(_stream: Stream) -> bool {
++    false
++}
++
+ /// returns true if this is a tty
+ #[cfg(target_arch = "wasm32")]
+ pub fn is(_stream: Stream) -> bool {

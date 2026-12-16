@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "std-pile"
-version = "0.6.0"
+version = "0.6.1"

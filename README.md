@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.6.0 — `std` qui lance des processus et passe des essais Rust.** Un programme Rust
+**État : 0.6.1 — `std` qui passe les essais de `core`, `alloc` et `std`.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -26,7 +26,11 @@ environnement, dossier, tuyaux dans les deux sens, code de sortie, faute
 de l'enfant, à qui il transmet son journal et ses fichiers quand le
 manifeste le permet (`+give`). `cargo test` d'une crate tourne sous
 Silex (`scripts/std.sh <crate> --test`), avec les mêmes issues que sur
-l'hôte pour `smallvec`, `either`, `fnv` et les essais de Pyrite. Écrire des fichiers, l'espace de noms et
+l'hôte, aux écarts écrits près (`essais/exclusions.txt`) : les essais
+de `core` (2 446), d'`alloc` (1 660), les essais d'intégration de `std`
+(458), ceux de `memchr`, `hashbrown`, `regex`, `regex-syntax`,
+`serde_json`, `smallvec`, `either`, `fnv` et de Pyrite, avec KVM sur 1
+et 4 cœurs et sans KVM, quatre machines QEMU à la fois. Écrire des fichiers, l'espace de noms et
 le réseau ne sont pas encore pris en charge (liste dans la
 [conception](docs/design/etape-4-bibliotheque-standard.md), 9.2).
 `rustc` lui-même n'est pas encore reconstruit (voie légère, jalon 5.1).
@@ -49,8 +53,10 @@ première construction). L'intégration continue
 | `scripts/std.sh [exemples/<programme>]` | `core`, `alloc`, `std` corrigées (`toolchain/patches/`) et le programme, pour la cible |
 | `scripts/std.sh <crate> --test [arguments…]` | `cargo test` de la crate pour la cible, chaque exécutable d'essai lancé sous Silex par `scripts/silex-run.sh` |
 | `scripts/silex-run.sh <exécutable> [arguments…]` | lance un exécutable de la cible sous QEMU (le `runner` de Cargo) et rend son code ; `PYRITE_SANS_KVM=1`, `PYRITE_SMP` |
-| `scripts/essais.sh <crate> [--sans-kvm]` | `cargo test` sur l'hôte puis sous Silex, listes comparées essai par essai |
-| `scripts/crates.sh` | pose sous `target/crates` les crates ordinaires de `essais/crates.txt`, sommes vérifiées |
+| `scripts/essais.sh <crate> [--sans-kvm] [--smp <cœurs>]` | `cargo test` sur l'hôte puis sous Silex, listes comparées essai par essai, écarts de `essais/exclusions.txt` retirés |
+| `scripts/essais-tous.sh [--jobs <n>] [kvm] [tcg] [kvm-smp4] [tcg-smp4]` | `essais.sh` sur toutes les crates, `n` machines QEMU à la fois |
+| `scripts/crates.sh` | pose sous `target/crates` les crates ordinaires de `essais/crates.txt`, sommes vérifiées, et leurs dépendances corrigées pour Silex (`essais/crates-corrigees.txt`, `toolchain/crates/`) |
+| `scripts/bibliotheque.sh` | pose sous `target/bibliotheque` `coretests`, `alloctests` et les essais d'intégration de `std`, pris dans `rust-src` |
 | `scripts/cible.sh` | compare la spécification de la cible lue par `rustc` au fichier attendu |
 | `scripts/scenario.sh <scénario> [--sans-kvm] [--smp <n>]` | image de Basalte avec le programme (`std-hello`, `std-panique`, `std-fs`, `std-fils`, `std-pile`, `std-unwind`, `std-process`, `std-process-relais`), démarrée sous QEMU sur n cœurs et journal jugé par `pyrite-banc` (banc commun `gres-banc` de Grès) |
 | `scripts/porte.sh` | porte de qualité complète (format, clippy, essais, Miri, cible, scénarios et essais Rust sous Silex avec et sans KVM) |
@@ -129,7 +135,7 @@ apporté le bloc de lancement, le chargeur `spawn`, le relais de faute
 | [4.2](docs/plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | fichiers, environnement, temps (livré en partie : temps, fichiers en lecture seule ; écriture et environnement à suivre) |
 | [4.3](docs/plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | fils, synchronisation, déroulement, aléa (livré ; débordement de pile dit et `available_parallelism` depuis 0.5.0) |
 | [4.4](docs/plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | processus, tuyaux, `std::os::silex` (livré ; journal et fichiers transmis à l'enfant depuis 0.5.1 ; espace de noms après Ardoise 0.16.0) |
-| [4.5](docs/plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | exécuteur de tests, tests de `std`, crates ordinaires (livré en partie : exécuteur, `smallvec`, `either`, `fnv` ; `coretests`, `alloctests`, tests de `library/std` à suivre) |
+| [4.5](docs/plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0, 0.6.1 | exécuteur de tests, tests de `std`, crates ordinaires (livré : `coretests`, `alloctests`, essais d'intégration de `std`, `memchr`, `hashbrown`, `regex`, `serde_json`… ; essais unitaires de `std` avec `x.py`, étape 5) |
 | [5.1](docs/plans/etape-5-1-rustc-construit-sur-l-hote.md) | 0.7.0 | `rustc` pour Silex construit sur l'hôte ; décisions mesurées |
 | [5.2](docs/plans/etape-5-2-hello-world-sur-silex.md) | 0.8.0 | « hello world » compilé sur Silex |
 | [5.3](docs/plans/etape-5-3-macros-assembleur-edit.md) | 0.9.0 | macros procédurales en processus, assembleur, éditeur `edit` |

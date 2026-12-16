@@ -1,0 +1,15 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -326,6 +326,12 @@
+         #[path = "solid.rs"] mod imp;
+     } else if #[cfg(target_os = "espidf")] {
+         #[path = "espidf.rs"] mod imp;
++    } else if #[cfg(all(target_os = "silex", target_arch = "x86_64"))] {
++        // Silex (Pyrite, correctif local) : le noyau Basalte n'a pas de
++        // source d'aléa ; `rdrand` comme la `std` de Silex, erreur sans
++        // lui.
++        mod lazy;
++        #[path = "rdrand.rs"] mod imp;
+     } else if #[cfg(windows)] {
+         #[path = "windows.rs"] mod imp;
+     } else if #[cfg(all(target_arch = "x86_64", target_env = "sgx"))] {

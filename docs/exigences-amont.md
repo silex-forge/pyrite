@@ -15,7 +15,7 @@ Classement : **bloquant** (le jalon aval ne peut pas être prouvé sans),
 **à préciser** (une phrase de conception suffit). Le « jalon où
 l'ajouter » est le plus tôt possible sans défaire un jalon livré.
 
-## État au 2026-12-16 (Pyrite 0.5.1, Basalte `d28feb5`, v0.13.0, Ardoise `819997f`, v0.14.1)
+## État au 2026-12-16 (Pyrite 0.6.1, Basalte `d28feb5`, v0.13.0, Ardoise `819997f`, v0.14.1)
 
 Le dépôt Silex a été découpé : le noyau, ses crates de `rt`
 (`basalte-abi`, `basalte-sys`…) et le chargeur d'exécutables
@@ -32,11 +32,29 @@ dépôt.
 | A19 | **fourni** par Basalte 0.12.0 (`58998cf`) : appel 32 `thread_set_fault_handler(entrée, pile)` ; employé depuis Pyrite 0.5.0 (relais de faute de chaque fil, `has overflowed its stack`) | Basalte | aucun |
 | A21 | **fourni** par Basalte 0.13.0 (`d28feb5`) : fonctionnalité `rustc-dep-of-std` sur `basalte-bootimg`, construite par `cargo xtask std-dep` ; épinglé depuis Pyrite 0.5.1 | Basalte | aucun : le correctif provisoire de Pyrite 0.5.0 est retiré |
 | A22 | **fourni** par Basalte 0.13.0 (`d28feb5`) : `log+give` et `endpoint:<service>+give` au manifeste donnent la capacité avec `DUPLICATE` (jamais par défaut) ; employé depuis Pyrite 0.5.1 (`std-process` : l'enfant écrit au journal et lit ses fichiers) | Basalte | sans `+give`, `std` relaie la sortie héritée de l'enfant par un tuyau, et l'enfant n'a pas de fichiers (`std-process-relais`) |
+| A23 | **demandé** (Pyrite 0.6.1) : un débit de journal suffisant pour un exécuteur d'essais, ou un canal de sortie qui lui soit propre (voir ci-dessous) | Basalte | `pyrite-lanceur` cadence sa sortie à 1 900 octets par seconde, sous le débit du noyau (2 Kio/s, 32 octets comptés par ligne, lignes coupées à 120 octets) : les essais de `coretests` passent plus de temps à écrire qu'à tourner |
 | A20 | **à préciser** (constat) : la mémoire d'un objet détruit est rendue au quota par pas bornés à chaque battement ; 200 créations et fins de fils rapprochées (264 Kio chacun) épuisaient un quota de 48 Mio sous QEMU | Basalte | `std` garde la projection d'un fil fini pour le suivant (É4, 9.3) ; à dire dans la conception de Basalte (le quota d'un processus qui libère vite peut manquer un moment) |
 | A17 | **à préciser** : désigner le service de fichiers d'un client. `std` prend la **première** capacité `endpoint:` de son bloc de départ ; un programme qui appelle aussi un autre service doit la déclarer en premier. À remplacer par l'espace de noms du bloc de démarrage de Silex (A4) | Basalte, Silex | convention écrite dans la conception (É4, 9.2) |
 
 Demandes précises (A3 et A8 satisfaites par Basalte 0.11.0, A16 par
 Ardoise 0.14.1, gardées pour mémoire) :
+
+- **A23 (Basalte)** : le journal du noyau est borné à 2 Kio par seconde
+  (`LOG_BYTES_PER_SECOND`, rafale de 4 Kio, 32 octets comptés par ligne,
+  lignes de 120 octets au plus) ; au-delà, `log_write` rend `Busy` et la
+  ligne est refusée. C'est juste pour un service qui déraille, pas
+  pour l'exécuteur d'essais de Pyrite, dont toute la sortie est le
+  résultat : `pyrite-lanceur` la cadence à 1 900 octets par seconde,
+  soit une vingtaine de lignes `test … ... ok` par seconde. Pyrite
+  demande l'une des deux formes, au choix de Basalte :
+  1. **un débit accordé par le manifeste** (`log = 64K/s`, par exemple),
+     réservé aux services de rôle `check` ou aux images d'essai ;
+  2. **un canal de sortie propre à l'exécuteur** : une capacité (par
+     exemple `console`) qui écrit sur un second port série ou sur le port
+     de débogage d'ISA de QEMU, sans débit borné ni découpe des lignes,
+     accordée seulement par un manifeste d'essai.
+  Dans les deux cas, `pyrite-banc --relais` lit déjà les lignes et le code
+  annoncé ; le lanceur perdrait son cadencement.
 
 - **A18 (Basalte)** : nombre de cœurs en marche lisible par tout
   processus, sans capacité (un mot du bloc de départ, ou un genre de

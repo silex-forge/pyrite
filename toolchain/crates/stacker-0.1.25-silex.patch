@@ -1,0 +1,18 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -135,11 +135,13 @@
+ 
+ psm_stack_manipulation! {
+     yes {
+-        #[cfg(not(any(target_arch = "wasm32",target_os = "hermit", target_os = "motor")))]
++        // Silex (Pyrite, correctif local) : ni mmap ni libc, la pile de
++        // secours vient de l'allocateur, comme sous Hermit.
++        #[cfg(not(any(target_arch = "wasm32",target_os = "hermit", target_os = "motor", target_os = "silex")))]
+         #[path = "mmap_stack_restore_guard.rs"]
+         mod stack_restore_guard;
+ 
+-        #[cfg(any(target_arch = "wasm32",target_os = "hermit", target_os = "motor"))]
++        #[cfg(any(target_arch = "wasm32",target_os = "hermit", target_os = "motor", target_os = "silex"))]
+         #[path = "alloc_stack_restore_guard.rs"]
+         mod stack_restore_guard;
+ 

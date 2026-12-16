@@ -33,11 +33,17 @@ pub struct Options {
     /// dont la ligne `pyrite-run: exit <code>` donne le code de sortie du
     /// banc (exécuteur de tests, `scripts/silex-run.sh`).
     pub relay: Option<String>,
+    /// Modèle de processeur sous émulation (`-cpu` de QEMU), à la place de
+    /// celui de `gres-banc` ; sans effet avec KVM. L'exécuteur d'essais y
+    /// met un processeur dont `getrandom` croit le `RDRAND` : le `max` de
+    /// QEMU se dit AMD de famille 6, que `getrandom` écarte (les AMD
+    /// d'avant la famille 0x17 ont un `RDRAND` défaillant).
+    pub emulated_cpu: Option<String>,
 }
 
 /// Usage, rendu avec chaque erreur de ligne de commande.
 pub const USAGE: &str = "usage : pyrite-banc --esp <dossier> --travail <dossier> --sortie <code> \
-[--sans-kvm] [--delai <s>] [--smp <cœurs>] [--attendu <ligne>]… [--interdit <ligne>]… [--relais <service>]";
+[--sans-kvm] [--delai <s>] [--smp <cœurs>] [--attendu <ligne>]… [--interdit <ligne>]… [--relais <service>] [--processeur-emule <modèle>]";
 
 impl Options {
     /// Lit les arguments (sans le nom du programme).
@@ -56,6 +62,7 @@ impl Options {
         let mut refused = Vec::new();
         let mut smp = 1;
         let mut relay = None;
+        let mut emulated_cpu = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             if arg == "--sans-kvm" {
@@ -88,6 +95,7 @@ impl Options {
                 "--attendu" => expected.push(value),
                 "--interdit" => refused.push(value),
                 "--relais" => relay = Some(value),
+                "--processeur-emule" => emulated_cpu = Some(value),
                 _ => return Err(format!("option inconnue : {arg}")),
             }
         }
@@ -101,6 +109,7 @@ impl Options {
             refused,
             smp,
             relay,
+            emulated_cpu,
         })
     }
 }

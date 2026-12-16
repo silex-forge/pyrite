@@ -1,0 +1,34 @@
+# Écarts voulus entre l'hôte et Silex dans les essais des crates, avec
+# leur raison (scripts/essais.sh). La crate est `<nom>-<version>` pour
+# une crate de crates.io, `coretests`, `alloctests` ou `stdtests` pour les
+# essais de la bibliothèque de Rust (scripts/bibliotheque.sh). Format :
+#   <crate> absent <essai> <raison>
+#     l'essai n'est compilé que sur l'hôte ; il est retiré de la liste de
+#     l'hôte avant la comparaison.
+#   <crate> saute <essai> <raison>
+#     l'essai demande ce que Silex n'a pas ; il est sauté des deux côtés
+#     (`--skip <essai> --exact`).
+hashbrown-0.17.2 absent map::test_map_with_mmap_allocations::test_tiny_allocation_gets_rounded_to_page_size cfg(unix) dans la crate : un allocateur par mmap de libc
+regex-syntax-0.8.12 absent ast::tests::no_stack_overflow_on_drop cfg(any(unix, windows)) dans la crate
+regex-syntax-0.8.12 absent hir::tests::no_stack_overflow_on_drop cfg(any(unix, windows)) dans la crate
+serde_json-1.0.154 saute test_deserialize_from_stream réseau (TcpListener) : Silex n'en a pas, std::net rend « non pris en charge »
+coretests absent ptr::test_variadic_fnptr cfg(unix) dans la crate : appelle printf de la libc
+stdtests saute create_dir_all_bare écrit un dossier : la std de Silex ne fait que lire les fichiers
+stdtests saute test_self_exe_path current_exe : Silex n'a pas de chemin d'exécutable (Unsupported)
+stdtests saute issue_15149 copie current_exe dans un dossier écrit puis le lance : ni chemin d'exécutable ni écriture
+stdtests saute test_push l'essai attend des chemins Windows hors cfg(unix), wasi et sgx ; ceux de Silex sont à la Unix
+stdtests saute test_set_file_name même raison que test_push
+stdtests saute mpmc::shared_chan_stress plus de 64 fils vivants : la std de Silex en tient 64 (ResourceBusy au-delà)
+stdtests saute mpmc::stress_recv_timeout_shared plus de 64 fils vivants
+stdtests saute mpsc::shared_chan_stress plus de 64 fils vivants
+stdtests saute mpsc::stress_recv_timeout_shared plus de 64 fils vivants
+stdtests saute mpsc_sync::shared_chan_stress plus de 64 fils vivants
+stdtests saute rwlock::test_rwlock_max_readers la liste des systèmes à verrou futex de l'essai ne connaît pas Silex : il attend u32::MAX lecteurs, le verrou futex en tient 2³⁰ - 2
+stdtests saute env_home_dir ignoré par l'essai hors unix et windows ; Silex n'a pas de dossier personnel (home_dir rend None)
+stdtests absent join_paths_unix cfg(unix) dans l'essai
+stdtests absent split_paths_unix cfg(unix) dans l'essai
+stdtests absent switch_stdout cfg(unix ou windows) dans l'essai : redirige la sortie par dup
+stdtests absent system_time_duration_since_max_range_on_unix cfg(unix) dans l'essai
+stdtests absent test_decompositions_unix cfg(unix ou wasi) dans l'essai
+stdtests absent test_iter_debug cfg(unix ou wasi) dans l'essai
+stdtests absent test_unix_absolute cfg(unix ou wasi) dans l'essai

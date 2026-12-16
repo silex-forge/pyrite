@@ -158,6 +158,32 @@ mod tests {
     }
 
     #[test]
+    fn instants_before_the_start() {
+        // Un instant d'avant le démarrage de la machine se calcule : sous
+        // Silex, un programme peut tourner moins d'une minute après lui.
+        let now = std::time::Instant::now();
+        let minute = std::time::Duration::from_secs(60);
+        let earlier = now - minute;
+        assert!(earlier < now);
+        assert_eq!(now.duration_since(earlier), minute);
+        assert_eq!(earlier.checked_duration_since(now), None);
+        assert_eq!(earlier + minute, now);
+    }
+
+    #[test]
+    fn temp_dir_and_path_lists() {
+        // Jamais de panique : un dossier absolu (qui peut ne pas exister).
+        assert!(std::env::temp_dir().is_absolute());
+        let list: Vec<_> = std::env::split_paths("/a:/b/c::/d").collect();
+        let expected: Vec<std::path::PathBuf> =
+            ["/a", "/b/c", "", "/d"].iter().map(Into::into).collect();
+        assert_eq!(list, expected);
+        let joined = std::env::join_paths(["/a", "/b"]).unwrap();
+        assert_eq!(joined, "/a:/b");
+        assert!(std::env::join_paths(["/a:b"]).is_err());
+    }
+
+    #[test]
     fn process_id_is_known() {
         assert_ne!(std::process::id(), 0);
     }

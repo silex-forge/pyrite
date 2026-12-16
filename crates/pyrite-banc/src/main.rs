@@ -62,13 +62,17 @@ fn run(options: &Options) -> Result<bool, gres_banc::Error> {
         if kvm { "avec KVM" } else { "sans KVM" },
         options.smp
     );
-    let mut machine = Builder::new(Ovmf::locate("PYRITE")?, &options.work)
+    let mut builder = Builder::new(Ovmf::locate("PYRITE")?, &options.work)
         .esp(Esp::Dir(options.esp.clone()))
         .kvm(kvm)
         .debug_exit(true)
         .arg("-smp")
-        .arg(options.smp.to_string())
-        .start()?;
+        .arg(options.smp.to_string());
+    // Un second `-cpu` remplace celui de `gres-banc` (QEMU garde le dernier).
+    if let (false, Some(model)) = (kvm, &options.emulated_cpu) {
+        builder = builder.arg("-cpu").arg(model.as_str());
+    }
+    let mut machine = builder.start()?;
     let got = machine.wait_exit(Duration::from_secs(options.timeout_s))?;
     let log = machine.log();
     let problems = verdict(&log, &options.expected, &options.refused, options.exit, got);

@@ -1,0 +1,90 @@
+diff --git a/std/src/sys/paths/silex.rs b/std/src/sys/paths/silex.rs
+index ea88ab4..dd41964 100644
+--- a/std/src/sys/paths/silex.rs
++++ b/std/src/sys/paths/silex.rs
+@@ -1,15 +1,79 @@
+ //! Silex : le dossier courant, reçu au lancement (bloc de lancement ; `/`
+ //! pour un service lancé par `init`), gardé par le processus ; `chdir`
+ //! vérifie auprès du service de fichiers que la cible est un dossier. Les
+-//! chemins relatifs de `std::fs` partent de lui. Le reste n'existe pas sur
+-//! Silex (pas de `PATH`, de dossier personnel ni de dossier temporaire).
++//! chemins relatifs de `std::fs` partent de lui. Listes de chemins à la
++//! Unix (séparateur `:`), dossier temporaire à la Unix (`TMPDIR`, sinon
++//! `/tmp`, sans promesse qu'il existe), sans aucun appel au noyau. Ni
++//! dossier personnel ni chemin de l'exécutable sur Silex.
+ 
+-pub use super::unsupported::{
+-    JoinPathsError, SplitPaths, current_exe, home_dir, join_paths, split_paths, temp_dir,
+-};
+-use crate::io;
++pub use super::unsupported::{current_exe, home_dir};
++use crate::ffi::{OsStr, OsString};
+ use crate::path::{Path, PathBuf};
+ use crate::sync::Mutex;
++use crate::{fmt, io, iter, slice};
++
++const PATH_SEPARATOR: u8 = b':';
++
++// Comme sous Unix : pas `impl Iterator`, qui demanderait `'a` vivant à la
++// destruction (#146045).
++pub type SplitPaths<'a> = iter::Map<
++    slice::Split<'a, u8, impl FnMut(&u8) -> bool + 'static>,
++    impl FnMut(&[u8]) -> PathBuf + 'static,
++>;
++
++/// Aucune capacité : découpe pure, comme sous Unix.
++#[define_opaque(SplitPaths)]
++pub fn split_paths(unparsed: &OsStr) -> SplitPaths<'_> {
++    fn is_separator(&b: &u8) -> bool {
++        b == PATH_SEPARATOR
++    }
++
++    fn into_pathbuf(part: &[u8]) -> PathBuf {
++        // SAFETY: `part` est découpé de l'encodage de `unparsed` sur un
++        // octet ASCII, donc lui-même un encodage valide.
++        PathBuf::from(unsafe { OsStr::from_encoded_bytes_unchecked(part) })
++    }
++
++    unparsed.as_encoded_bytes().split(is_separator).map(into_pathbuf)
++}
++
++#[derive(Debug)]
++pub struct JoinPathsError;
++
++/// Aucune capacité ; un chemin qui contient `:` est refusé.
++pub fn join_paths<I, T>(paths: I) -> Result<OsString, JoinPathsError>
++where
++    I: Iterator<Item = T>,
++    T: AsRef<OsStr>,
++{
++    let mut joined = Vec::new();
++    for (i, path) in paths.enumerate() {
++        let path = path.as_ref().as_encoded_bytes();
++        if i > 0 {
++            joined.push(PATH_SEPARATOR);
++        }
++        if path.contains(&PATH_SEPARATOR) {
++            return Err(JoinPathsError);
++        }
++        joined.extend_from_slice(path);
++    }
++    // SAFETY: des encodages valides joints par un octet ASCII.
++    Ok(unsafe { OsString::from_encoded_bytes_unchecked(joined) })
++}
++
++impl fmt::Display for JoinPathsError {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(f, "path segment contains separator `{}`", char::from(PATH_SEPARATOR))
++    }
++}
++
++impl crate::error::Error for JoinPathsError {}
++
++/// Aucune capacité : `TMPDIR` de l'environnement du processus, sinon
++/// `/tmp` ; comme sous Unix, le dossier peut ne pas exister.
++pub fn temp_dir() -> PathBuf {
++    crate::env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"))
++}
+ 
+ static CWD: Mutex<Option<PathBuf>> = Mutex::new(None);
+ 

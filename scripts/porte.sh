@@ -20,10 +20,14 @@
 #    `std-process-relais` (qui lancent `std-enfant`), avec KVM (s'il est là) et sans KVM, jugés par
 #    `pyrite-banc` sur le banc commun `gres-banc` ;
 # 8. essais Rust sous Silex (jalon 4.5) : `cargo test` de `exemples/
-#    essais-std` et des crates ordinaires de essais/crates.txt, lancé sur
-#    l'hôte puis sous Silex (`scripts/silex-run.sh`, le `runner` de Cargo),
-#    avec et sans KVM, mêmes issues essai par essai (scripts/essais.sh) ;
-#    un essai qui échoue exprès (`--ignored`) rend 101 et `FAILED` ;
+#    essais-std`, de `coretests`, `alloctests` et des essais d'intégration
+#    de `std` (scripts/bibliotheque.sh), et des crates ordinaires de
+#    essais/crates.txt, lancé sur l'hôte puis sous Silex
+#    (`scripts/silex-run.sh`, le `runner` de Cargo), avec KVM sur 1 et 4
+#    cœurs et sans KVM, quatre machines QEMU à la fois
+#    (scripts/essais-tous.sh), mêmes issues essai par essai hors écarts
+#    écrits (essais/exclusions.txt) ; un essai qui échoue exprès
+#    (`--ignored`) rend 101 et `FAILED` ;
 # 9. dossiers de construction sous 10 Gio.
 #
 # Usage : scripts/porte.sh
@@ -119,11 +123,9 @@ scripts/scenario.sh std-fils --smp 4
 scripts/scenario.sh std-fils --smp 4 --sans-kvm
 
 step "essais Rust sous Silex"
-mapfile -t crates < <(scripts/crates.sh)
-for crate in exemples/essais-std "${crates[@]}"; do
-    scripts/essais.sh "$crate"
-    scripts/essais.sh "$crate" --sans-kvm
-done
+started="$(date +%s)"
+scripts/essais-tous.sh --jobs 4 kvm tcg kvm-smp4
+echo "essais Rust sous Silex : $(($(date +%s) - started)) s"
 # Un échec se voit : l'essai `fails_on_purpose` (ignoré d'ordinaire).
 if scripts/std.sh exemples/essais-std --test --tests -- --ignored >target/essais/echec.txt 2>&1; then
     echo "un essai en échec sous Silex n'a pas fait échouer cargo test" >&2

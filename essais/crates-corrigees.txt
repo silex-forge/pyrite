@@ -1,0 +1,19 @@
+# Crates de crates.io que Pyrite corrige localement pour Silex, quand une
+# crate essayée (essais/crates.txt) en dépend : nom, version, somme
+# SHA-256 de l'archive `.crate`, correctif (toolchain/crates/), licence.
+# Posées par scripts/crates.sh sous target/crates/corrigees/, appliquées
+# aux crates essayées par `[patch.crates-io]`. Rien n'est publié ailleurs.
+#
+# getrandom 0.2, 0.3, 0.4 : ne connaissent pas Silex (`compile_error!`) ;
+# la branche Silex prend `rdrand`, comme la `std` de Silex.
+# atty 0.2 (par env_logger, essais de regex) : aucune fonction `is` hors
+# Unix, Windows, Hermit et wasm32 ; sous Silex un flux n'est jamais un
+# terminal.
+# stacker 0.1 (par serde_stacker, essais de serde_json) : sa pile de
+# secours est prise par mmap de libc hors de quelques systèmes ; sous
+# Silex, comme sous Hermit, par l'allocateur.
+getrandom 0.2.16 335ff9f135e4384c8150d6f27c6daed433577f86b4750418338c01a1a2528592 toolchain/crates/getrandom-0.2.16-silex.patch MIT OR Apache-2.0
+getrandom 0.3.4 899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd toolchain/crates/getrandom-0.3.4-silex.patch MIT OR Apache-2.0
+getrandom 0.4.3 300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099 toolchain/crates/getrandom-0.4.3-silex.patch MIT OR Apache-2.0
+atty 0.2.14 d9b39be18770d11421cdb1b9947a45dd3f37e93092cbf377614828a319d5fee8 toolchain/crates/atty-0.2.14-silex.patch MIT
+stacker 0.1.25 707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967 toolchain/crates/stacker-0.1.25-silex.patch MIT OR Apache-2.0

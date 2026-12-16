@@ -26,6 +26,8 @@ fn parse_reads_every_option() {
         "std: after",
         "--smp",
         "4",
+        "--processeur-emule",
+        "max,vendor=GenuineIntel",
     ]))
     .unwrap();
     assert_eq!(
@@ -40,6 +42,7 @@ fn parse_reads_every_option() {
             refused: strings(&["std: after"]),
             smp: 4,
             relay: None,
+            emulated_cpu: Some("max,vendor=GenuineIntel".into()),
         }
     );
 }
@@ -69,6 +72,7 @@ fn parse_defaults() {
     assert_eq!(options.timeout_s, DEFAULT_TIMEOUT_S);
     assert!(options.expected.is_empty() && options.refused.is_empty());
     assert_eq!(options.smp, 1);
+    assert_eq!(options.emulated_cpu, None);
 }
 
 #[test]

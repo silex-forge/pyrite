@@ -38,7 +38,7 @@ for needed in "$launcher" "$ardoised" "$root/target/basalte/target/run/esp/EFI/B
     }
 done
 
-work="$root/target/essai/silex-run/$(basename "$elf")"
+work="$root/target/essai/silex-run/$(basename "$elf")-${PYRITE_SANS_KVM:-0}-${PYRITE_SMP:-1}"
 rm -rf "$work"
 mkdir -p "$work/esp"
 
@@ -94,6 +94,9 @@ MANIFEST
 args=(--esp "$work/esp" --travail "$work" --sortie 33 --relais run
     --delai "${PYRITE_DELAI:-600}" --smp "${PYRITE_SMP:-1}"
     --attendu "run: pyrite-run: exit " --attendu "init: all checks passed")
+# Sous émulation, un processeur dont `getrandom` croit le `RDRAND` : le
+# `max` de QEMU se dit AMD de famille 6, que `getrandom` écarte.
+args+=(--processeur-emule "max,la57=off,vendor=GenuineIntel")
 [[ "${PYRITE_SANS_KVM:-0}" == 1 ]] && args+=(--sans-kvm)
 (cd "$root" && cargo build -q --locked -p pyrite-banc)
 exec "$root/target/debug/pyrite-banc" "${args[@]}"

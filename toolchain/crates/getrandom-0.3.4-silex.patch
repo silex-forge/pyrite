@@ -1,0 +1,15 @@
+--- a/src/backends.rs
++++ b/src/backends.rs
+@@ -182,6 +182,12 @@
+     } else if #[cfg(windows)] {
+         mod windows;
+         pub use windows::*;
++    } else if #[cfg(all(target_os = "silex", target_arch = "x86_64"))] {
++        // Silex (Pyrite, correctif local) : le noyau Basalte n'a pas de
++        // source d'aléa ; `rdrand` comme la `std` de Silex, erreur sans
++        // lui.
++        mod rdrand;
++        pub use rdrand::*;
+     } else if #[cfg(all(target_arch = "x86_64", target_env = "sgx"))] {
+         mod rdrand;
+         pub use rdrand::*;

@@ -2,30 +2,47 @@
 
 Plan du jalon 4.5 · Règles communes : [etape-4-0-regles-communes.md](etape-4-0-regles-communes.md)
 
-**État (0.6.0, livré en partie, en une version)** : l'exécuteur
+**État (0.6.1, livré en deux versions)** : en 0.6.0, l'exécuteur
 (`scripts/silex-run.sh`, `runner` de Cargo, au lieu d'un `xtask
 silex-run` : Pyrite n'a pas de `xtask`), `libtest` sur Silex
 (`#[test]`, `#[should_panic]`, `#[ignore]`, filtres, code 101 d'un
 échec), la comparaison hôte = Silex essai par essai
-(`scripts/essais.sh`) pour `exemples/essais-std` et trois crates
-ordinaires de crates.io (`smallvec` 63 essais, `either` 8, `fnv` 1),
-avec et sans KVM, dans la porte. Un défaut de `std` trouvé par ces
-essais et corrigé : `Path::is_absolute` était faux pour tout chemin
-(correctif 0012). Écarts :
+(`scripts/essais.sh`) pour `exemples/essais-std`, `smallvec`, `either`
+et `fnv` ; `Path::is_absolute` corrigé (0012). En 0.6.1 :
 
-- `coretests`, `alloctests` et les essais de `library/std` (tâches 3
-  et 4) ne sont pas encore lancés ; pas de `toolchain/test-exclusions.toml`
-  (aucune exclusion à ce jour) ;
-- `regex`, `serde_json`, `memchr`, `hashbrown` non essayées : leurs
-  essais tirent des dépendances lourdes (`quickcheck`, `rand`,
-  `criterion`…) dont certaines doivent connaître Silex (`getrandom`) ;
-  `memchr` est à reprendre avec elles ;
+- `coretests` (2 446 essais), `alloctests` (1 660) et les essais
+  d'intégration de `library/std` (458) passent sous Silex comme sur
+  l'hôte (scripts/bibliotheque.sh, conception 9.5) ; `memchr`,
+  `hashbrown`, `regex` (essais de sa bibliothèque : ses essais
+  d'intégration manquent à l'archive publiée), `regex-syntax` et
+  `serde_json` aussi ;
+- dépendances d'essai qui ne connaissaient pas Silex corrigées
+  localement (`getrandom` 0.2, 0.3, 0.4 par `rdrand`, `atty`,
+  `stacker` ; essais/crates-corrigees.txt, `toolchain/crates/`) ;
+- les écarts sont écrits avec leur raison dans `essais/exclusions.txt`
+  (au lieu de `toolchain/test-exclusions.toml`) : essais `absent`
+  (`cfg(unix)` dans la crate) et `saute` (écriture de fichiers, réseau,
+  chemin de l'exécutable, plus de 64 fils…) ;
+- défauts de `std` trouvés et corrigés : `env::temp_dir()` et
+  `env::split_paths()` paniquaient (0013), `Instant::now() - durée`
+  débordait dans la première minute de la machine (0014) ;
+- quatre machines QEMU à la fois (`scripts/essais-tous.sh --jobs`), avec
+  KVM sur 1 et 4 cœurs et sans KVM, dans la porte ;
+- sans KVM, un processeur émulé qui se dit Intel : `getrandom` refuse le
+  `RDRAND` du `max` de QEMU, qui se dit AMD de famille 6.
+
+Écarts restants :
+
+- les essais unitaires de `std` (`src/**/tests.rs`) : ils demandent de
+  construire `std` elle-même comme crate d'essai à côté de la `std` de la
+  cible, ce que seul `x.py` sait faire (étape 5) ; essais de
+  documentation non lancés ;
 - la sortie passe par le journal du noyau (2 Kio par seconde, lignes de
   120 octets au plus) : le lanceur la cadence, un nom d'essai de plus de
-  120 octets serait coupé ;
-- une machine QEMU par exécutable, l'une après l'autre (pas de
-  `SILEX_TEST_JOBS`) ; `-smp 4` et `-smp 8` non essayés (Basalte 0.13.0
-  donne 1 cœur aux fils) ; essais de documentation non lancés.
+  120 octets serait coupé ; demande A23 à Basalte (débit accordé par le
+  manifeste, ou canal de sortie propre à l'exécuteur) ;
+- `-smp 8` non essayé ; la durée de la sélection est consignée au
+  CHANGELOG.
 
 **Prouve** : les suites de tests de `core`, `alloc` et une sélection de
 `std` passent **sur Silex** avec le même nombre de réussites que sur

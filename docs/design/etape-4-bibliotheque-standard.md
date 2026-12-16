@@ -279,7 +279,7 @@ Les scénarios QEMU sont démarrés et jugés par `pyrite-banc`
 de Grès (règle « Grès d'abord ») ; seule la composition de l'image reste
 aux commandes de Basalte (`cargo xtask image`, `cargo xtask esp`).
 
-### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.6.0)
+### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.6.1)
 
 Tenu à jour à chaque version. « `Unsupported` » : l'appel rend
 `io::ErrorKind::Unsupported`, sans panique. « panique » : comportement
@@ -294,8 +294,9 @@ journal, puis `abort`, code `EXIT_PANIC`).
 | `std::env::args` | **pris en charge** depuis 0.5.0 : bloc de lancement de Basalte 0.12.0 (le premier : le nom du programme) ; vide pour un service lancé par `init` | — |
 | `std::env::vars`, `var`, `set_var`, `remove_var` | **pris en charge** depuis 0.5.0 : l'environnement du bloc de lancement, copié dans une table du processus que `set_var` et `remove_var` modifient (vide pour un service) | — |
 | `std::env::current_dir`, `set_current_dir` | **pris en charge** depuis 0.5.0 : dossier du bloc de lancement (`/` pour un service), gardé par le processus ; `set_current_dir` vérifie auprès du service de fichiers que la cible est un dossier ; les chemins relatifs de `std::fs` partent de lui | — |
-| `std::env::home_dir`, `temp_dir`, `current_exe`, `split_paths`, `join_paths` | `None`, `Unsupported`, ou panique (`split_paths`, générique) : Silex n'a ni `PATH`, ni dossier personnel, ni dossier temporaire | non prévu |
-| `std::time::Instant::now` | **pris en charge** depuis 0.2.1 : horloge monotone du noyau (`clock_now`, aucune capacité), jamais en recul | — |
+| `std::env::split_paths`, `join_paths`, `temp_dir` | **pris en charge** depuis 0.6.1, sans appel au noyau : listes à la Unix (séparateur `:`, un chemin qui le contient est refusé par `join_paths`) ; `temp_dir` rend `TMPDIR`, sinon `/tmp`, qui peut ne pas exister, comme sous Unix (avant : panique, trouvée par les essais d'intégration de `std`) | — |
+| `std::env::home_dir`, `current_exe` | `None`, `Unsupported` : Silex n'a ni dossier personnel ni chemin d'exécutable | non prévu |
+| `std::time::Instant::now` | **pris en charge** depuis 0.2.1 : horloge monotone du noyau (`clock_now`, aucune capacité), jamais en recul ; depuis 0.6.1, comptée d'une origine placée 2³² s avant le démarrage, pour que `Instant::now() - durée` ne déborde pas dans la première minute de la machine (défaut trouvé par les essais de `std`) | — |
 | `std::time::SystemTime::now` | **pris en charge** depuis 0.2.1 : heure UTC du noyau ; `UNIX_EPOCH` si le chargeur ne l'a pas transmise (jamais de panique) | — |
 | `std::thread::spawn`, `Builder::spawn`, `join`, `scope`, `park`/`unpark`, noms des fils | **pris en charge** depuis 0.4.0 (9.3) : 64 fils vivants au plus (le fil initial en plus ; au-delà `ResourceBusy`), pile de 256 Kio par défaut et de 64 Mio moins le bloc au plus (au-delà `InvalidInput`), payée au quota du processus (refus : `OutOfMemory`) | — |
 | débordement de la pile d'un fil | **pris en charge** depuis 0.5.0 (9.4) : le relais de faute du fil (A19) écrit `thread '<nom>' has overflowed its stack` et `fatal runtime error: stack overflow, aborting`, puis `abort` (code `EXIT_PANIC`) ; une autre faute est écrite au journal (`fatal fault: vector …`), puis refaite : le processus meurt pour faute | — |
@@ -429,7 +430,7 @@ lancement `basalte-manifest::launch`, appel 32
   `process::CommandExt::{grant, quota}`, `process::ExitStatusExt::{fault,
   killed}`.
 
-### 9.5 Essais Rust sous Silex (depuis 0.6.0)
+### 9.5 Essais Rust sous Silex (depuis 0.6.0, complété en 0.6.1)
 
 `scripts/std.sh <crate> --test [arguments de cargo test]` construit les
 essais de la crate pour la cible (`-Zbuild-std` y ajoute la crate
@@ -446,19 +447,71 @@ x86_64-unknown-silex. Pour chaque exécutable d'essai, l'exécuteur :
 - le lanceur lance `test` avec ses arguments, lui transmet journal et
   fichiers, prend sa sortie et son erreur par des tuyaux et les recopie
   au journal **au débit du noyau** (rafale de 4 Kio puis 2 Kio par
-  seconde : au-delà, une ligne serait perdue), puis écrit
+  seconde : au-delà, le noyau refuse la ligne ; demande A23), puis écrit
   `pyrite-run: exit <code>` (101 pour une faute ou une mise à mort) ;
 - `pyrite-banc --relais run` rend les lignes du lanceur sur la sortie
   standard et finit avec ce code : Cargo voit l'issue comme sur l'hôte.
 
-`scripts/essais.sh <crate>` lance `cargo test --release --tests` sur
-l'hôte puis sous Silex et compare les deux listes essai par essai (nom,
-issue, comptes). Crates ordinaires essayées : `smallvec` 1.16.6,
-`either` 1.19.0, `fnv` 1.0.7 (essais/crates.txt, archives de crates.io
-vérifiées par leur somme SHA-256, licences MIT ou Apache-2.0), plus
-`exemples/essais-std` (collections, formatage, `io`, `fs`, fils,
-verrous, canaux, variables locales, temps, `env`, `process::id`,
-`catch_unwind`, `should_panic`).
+Sous émulation, la machine de l'exécuteur a un processeur `max` qui se
+dit Intel (`pyrite-banc --processeur-emule`) : le `max` de QEMU se dit
+AMD de famille 6, et `getrandom` refuse le `RDRAND` des AMD d'avant la
+famille 0x17 (les essais de `memchr` échouaient sans KVM).
+
+`scripts/essais.sh <crate> [--sans-kvm] [--smp <cœurs>]` lance les
+essais de la crate sur l'hôte puis sous Silex et compare les deux
+listes essai par essai (nom et issue). Les écarts voulus sont écrits
+avec leur raison dans `essais/exclusions.txt` : un essai `absent` n'est
+compilé que sur l'hôte (`cfg(unix)` dans la crate), un essai `saute`
+demande ce que Silex n'a pas et il est sauté des deux côtés. Aucun essai
+en échec n'est admis. `scripts/essais-tous.sh` lance toutes les crates,
+quatre machines QEMU à la fois, avec KVM sur 1 et 4 cœurs et sans KVM.
+
+| Crate | Essais | Écarts |
+|---|---|---|
+| `exemples/essais-std` | 17 | — |
+| `coretests` (essais de `core`, `rust-src` de la chaîne épinglée) | 2 446 | 1 absent (`printf` de la libc) |
+| `alloctests` (essais de `alloc`) | 1 660 | — |
+| `stdtests` (essais d'intégration de `std`, `library/std/tests`) | 458 | 7 absents (`cfg(unix)`), 12 sautés : écriture de fichiers, chemin de l'exécutable, plus de 64 fils, deux essais qui supposent Windows hors Unix, un qui ne connaît pas le verrou futex de Silex, `home_dir` |
+| `memchr` 2.8.3 | 142 | — |
+| `hashbrown` 0.17.2 | 114 | 1 absent (allocateur par `mmap`) |
+| `regex` 1.13.2 (essais de la bibliothèque) | 7 | — |
+| `regex-syntax` 0.8.12 (essais de la bibliothèque) | 147 | 2 absents (`cfg(any(unix, windows))`) |
+| `serde_json` 1.0.154 | 143 | 1 sauté (réseau) |
+| `smallvec` 1.16.6, `either` 1.19.0, `fnv` 1.0.7 | 63, 8, 1 | — |
+
+Crates de crates.io (essais/crates.txt) : archives vérifiées par leur
+somme SHA-256, licences MIT, Apache-2.0 ou Unlicense. Les essais
+d'intégration de `regex` ne sont pas dans son archive publiée (modules
+`fuzz`, `suite_*` absents) : seuls ceux de sa bibliothèque sont lancés,
+complétés par ceux de `regex-syntax`, son analyseur.
+
+**Dépendances d'essai corrigées pour Silex** (essais/crates-corrigees.txt,
+correctifs dans `toolchain/crates/`, appliqués par `[patch.crates-io]` à
+une copie sous `target/crates/corrigees`, publiés nulle part) :
+`getrandom` 0.2.16, 0.3.4 et 0.4.3 ne connaissaient pas Silex
+(`compile_error!`) et prennent `rdrand` comme la `std` de Silex ;
+`atty` 0.2.14 n'avait pas de `is` hors Unix, Windows, Hermit et wasm32
+(un flux n'est jamais un terminal sous Silex) ; `stacker` 0.1.25 prend sa
+pile de secours par l'allocateur comme sous Hermit, et non par `mmap` de
+la libc.
+
+**Essais de la bibliothèque de Rust** (scripts/bibliotheque.sh) :
+`coretests` et `alloctests` tels quels, et une crate `stdtests` qui
+reprend les cibles d'essai du manifeste de `std` (une ligne ajoutée :
+`#![feature(sync_poison_mod)]`, qui manque à `tests/sync/lib.rs` hors
+de `x.py`). Construits sur l'hôte avec `RUSTC_BOOTSTRAP=1`. Les essais
+unitaires de `std` (`src/**/tests.rs`) ne sont pas lancés : ils
+demandent de construire `std` elle-même comme crate d'essai à côté de la
+`std` de la cible (ce que fait `x.py` avec sa propre étape), hors de
+portée de la voie légère (9.1) ; ils reviennent avec la construction
+par `x.py` de l'étape 5. Les essais de documentation non plus
+(`cargo test --doc` pour la cible, avec le `runner`, n'est pas essayé).
+
+Les essais de la `std` ont trouvé deux paniques de la `std` de Silex,
+corrigées en 0.6.1 : `env::temp_dir()` et `env::split_paths()`
+(génériques d'une plateforme sans fichiers ; correctif 0013), et
+`Instant::now() - durée` dans la première minute de la machine
+(correctif 0014).
 
 ## 10. Cibles mesurables
 
@@ -484,7 +537,7 @@ communes : [`etape-4-0-regles-communes.md`](../plans/etape-4-0-regles-communes.m
 | [4.2](../plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | `fs`, `env`, temps ; espace de noms, dossier courant, environnement dans le bloc de démarrage ; **livré en 0.3.0 : temps, `fs` en lecture seule sur `ardoised` ; `env` vide faute de bloc de démarrage ; écriture à suivre** | scénario `std-fs` : écrire, lire, renommer, lister, supprimer sous `/data` ; `metadata().modified()` à moins de 1 s de `SystemTime::now()` ; `File::open("/system/…")` sans préfixe → `NotFound` ; `..` au-delà de `/data` → `NotFound` ; résultat vérifié hors ligne par `xtask disk ls` |
 | [4.3](../plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | Fils, synchronisation, `park`, déroulement (`panic = unwind`), aléa | scénario `std-fils` (livré, 1 et 4 cœurs) : fils, `Mutex` (4 × 10 000), `Condvar`, `RwLock`, `Once`, `park`, canaux, `scope`, `thread_local!`, places réemployées, piles bornées, clés de `HashMap` différentes d'un fil à l'autre, fichiers lus par 4 fils ; `std-unwind` (livré) : `catch_unwind`, destructeurs, panique d'un fil, double panique → `abort` ; `std-pile` (livré) : débordement → faute, message `has overflowed its stack` depuis 0.5.0 |
 | [4.4](../plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | `process`, tuyaux, `std::os::silex` ; **livré en 0.5.0 sans espace de noms (A4) ; journal et fichiers transmis à l'enfant depuis 0.5.1 (A22)** | scénario `std-process` : un parent lance un enfant avec arguments, environnement et sortie en tuyau, lit `bonjour 42`, code de sortie 3 ; l'enfant liste son espace de noms → exactement `/config /cache /data` ; avec `namespace("/src", …)` → `/src` en plus ; **livré** : `std-process` lance `std-enfant` (arguments, environnement, dossier, `stdin`/`stdout`/`stderr` en tuyaux, code 7, 1 Mio par `cat`, faute vue (vecteur 14, adresse), débordement de sa pile, journal et fichiers transmis (0.5.1), `Stdio::null`, `kill`, programme absent) et `std-process-relais` (sans `+give` : sortie relayée, pas de fichiers), avec et sans KVM |
-| [4.5](../plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | Exécuteur de tests sous QEMU (`runner` de `cargo` → `xtask`), crates ordinaires vendues ; **livré en 0.6.0 : exécuteur `scripts/silex-run.sh`, essais de `essais-std`, `smallvec`, `either`, `fnv` (hôte = Silex, avec et sans KVM) ; `coretests`, `alloctests` et les essais de `library/std` à suivre** | scénario `std-tests` : une sélection des tests de `std` (fichiers, fils, processus, collections, formatage) et les tests de `regex`, `serde_json`, `memchr` (vendues pour les tests, licences permissives à vérifier, listées dans `docs/dependencies.md`) passent sur Silex — liste des tests et nombre de réussites comparés à l'hôte ; mesures de 10 consignées dans le CHANGELOG |
+| [4.5](../plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | Exécuteur de tests sous QEMU (`runner` de `cargo` → `xtask`), crates ordinaires vendues ; **livré en 0.6.0 et 0.6.1 : exécuteur `scripts/silex-run.sh`, essais de `coretests` (2 446), `alloctests` (1 660), des essais d'intégration de `std` (458), de `memchr`, `hashbrown`, `regex`, `regex-syntax`, `serde_json`, `smallvec`, `either`, `fnv` et de `essais-std` : hôte = Silex hors écarts écrits, avec KVM sur 1 et 4 cœurs et sans KVM, quatre machines à la fois (9.5) ; essais unitaires de `std` et de documentation non lancés** | scénario `std-tests` : une sélection des tests de `std` (fichiers, fils, processus, collections, formatage) et les tests de `regex`, `serde_json`, `memchr` (vendues pour les tests, licences permissives à vérifier, listées dans `docs/dependencies.md`) passent sur Silex — liste des tests et nombre de réussites comparés à l'hôte ; mesures de 10 consignées dans le CHANGELOG |
 
 À la fin de l'étape : un programme Rust ordinaire, construit sur l'hôte,
 tourne sur Silex.
