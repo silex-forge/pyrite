@@ -1,0 +1,17 @@
+# Scénario `std-unwind` : un programme `std` construit avec
+# `panic = unwind` rattrape une panique (`catch_unwind`), déroule trois
+# cadres en détruisant ce qu'ils tiennent, voit la panique d'un fil par
+# `join` et un `Mutex` empoisonné, puis panique dans un destructeur pendant
+# un déroulement : `std` arrête alors le processus (`abort`). Service
+# `check` : `init: check std failed`, et le noyau arrête la machine en
+# échec.
+[system]
+reserve = 8M
+
+[std]
+source = boot:std-unwind
+caps = [log]
+quota = 4M
+priority = service
+restart = never
+role = check

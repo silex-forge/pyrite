@@ -11,10 +11,13 @@
 #    essai de la spécification de la cible (scripts/cible.sh) ;
 # 6. `std` et exemples construits pour la cible ; les exécutables sont
 #    statiques, indépendants de la position, sans symbole indéfini (ni
-#    `libc` ni C), sans `PT_TLS` ni `PT_INTERP` (règles du chargeur de
-#    Basalte) ;
-# 7. scénarios QEMU `std-hello`, `std-panique` et `std-fs`, avec KVM (s'il est là)
-#    et sans KVM, jugés par `pyrite-banc` sur le banc commun `gres-banc` ;
+#    `libc` ni C), sans `PT_INTERP`, avec un `PT_TLS` (variables locales
+#    des fils, que le chargeur de Basalte accepte depuis 0.11.0) et leurs
+#    en-têtes de programme dans le premier segment (`std` y lit le modèle
+#    du bloc de chaque fil) ;
+# 7. scénarios QEMU `std-hello`, `std-panique`, `std-fs`, `std-fils` (1 et
+#    4 cœurs), `std-pile` et `std-unwind`, avec KVM (s'il est là) et sans KVM, jugés par
+#    `pyrite-banc` sur le banc commun `gres-banc` ;
 # 8. dossiers de construction sous 10 Gio.
 #
 # Usage : scripts/porte.sh
@@ -66,7 +69,7 @@ step "std et exemples pour la cible"
 for example in exemples/*/; do
     scripts/std.sh "$example"
 done
-for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs}; do
+for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs,fils,pile,unwind}; do
     header="$(readelf -hW "$elf")"
     segments="$(readelf -lW "$elf")"
     undefined="$(readelf -sW "$elf" | awk '$7 == "UND" && $8 != ""')"
@@ -74,10 +77,20 @@ for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs}; 
         echo "$elf : pas un exécutable indépendant de la position" >&2
         exit 1
     }
-    if grep -qE 'TLS|INTERP' <<<"$segments"; then
-        echo "$elf : segment PT_TLS ou PT_INTERP" >&2
+    if grep -q 'INTERP' <<<"$segments"; then
+        echo "$elf : segment PT_INTERP" >&2
         exit 1
     fi
+    grep -q '^ *TLS ' <<<"$segments" || {
+        echo "$elf : pas de segment PT_TLS" >&2
+        exit 1
+    }
+    # `PHDR` dans le premier `LOAD`, à l'adresse 0 : `std` lit les en-têtes
+    # de programme à `__ehdr_start`.
+    awk '$1 == "LOAD" { print $3; exit }' <<<"$segments" | grep -qx '0x0000000000000000' || {
+        echo "$elf : premier segment pas à l'adresse 0" >&2
+        exit 1
+    }
     if [[ -n "$undefined" ]]; then
         echo "$elf : symboles indéfinis :" >&2
         echo "$undefined" >&2
@@ -90,11 +103,14 @@ for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs}; 
     echo "$elf : $(stat -c %s "$elf") octets, conforme"
 done
 
-for scenario in std-hello std-panique std-fs; do
+for scenario in std-hello std-panique std-fs std-fils std-pile std-unwind; do
     step "scénario $scenario"
     scripts/scenario.sh "$scenario"
     scripts/scenario.sh "$scenario" --sans-kvm
 done
+step "scénario std-fils sur 4 cœurs"
+scripts/scenario.sh std-fils --smp 4
+scripts/scenario.sh std-fils --smp 4 --sans-kvm
 
 step "taille des dossiers de construction"
 used="$(du -sk target | cut -f1)"

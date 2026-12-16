@@ -19,6 +19,16 @@ construction (scripts/std.sh).
 `basalte-sys`, la réalisation du transport du protocole de fichiers
 d'`ardoise-rt` (même licence), comme Ardoise le prévoit.
 
+Les programmes construits pour Silex avec `panic = unwind` contiennent
+la crate `unwinding` (0.2.8, MIT OR Apache-2.0, Gary Guo), que la
+bibliothèque standard prend déjà pour Xous ; le correctif 0010 l'étend à
+Silex. Elle n'est pas copiée dans ce dépôt : Cargo la prend sur
+crates.io, à la version du `Cargo.lock` de `library/`.
+
+`silex-rt-std` reprend la disposition du bloc des variables locales du
+chargeur de Basalte (`basalte-elf`, MIT OR Apache-2.0, les auteurs de
+Silex), comparée à celui-ci par ses essais.
+
 `pyrite-banc`, outil de l'hôte, dépend de `gres-banc` (dépôt Grès,
 MIT OR Apache-2.0, les auteurs de Silex), pris à son tag publié.
 

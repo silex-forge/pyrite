@@ -1,0 +1,229 @@
+diff --git a/std/src/sys/pal/silex/futex.rs b/std/src/sys/pal/silex/futex.rs
+new file mode 100644
+index 0000000..5a8580b
+--- /dev/null
++++ b/std/src/sys/pal/silex/futex.rs
+@@ -0,0 +1,35 @@
++//! Silex : attentes des verrous de `std` (`Mutex`, `Condvar`, `RwLock`,
++//! `Once`, `park`) sur les primitives du noyau, par `silex_rt_std::sys`
++//! (aucune capacité : `futex_wait` avec échéance absolue, `futex_wake`).
++//! Sans contention, les verrous de `std` ne font aucun appel au noyau.
++
++use crate::sync::atomic::Atomic;
++use crate::time::Duration;
++
++/// Mot d'attente : 32 bits, comme le futex de Basalte.
++pub type Futex = Atomic<Primitive>;
++/// Type du mot d'attente.
++pub type Primitive = u32;
++
++/// Petit mot d'attente : Basalte n'attend que sur 32 bits.
++pub type SmallFutex = Atomic<SmallPrimitive>;
++/// Type du petit mot d'attente.
++pub type SmallPrimitive = u32;
++
++/// Attend tant que `futex` vaut `expected`, au plus `timeout` ; faux
++/// seulement à l'échéance.
++pub fn futex_wait(futex: &Atomic<u32>, expected: u32, timeout: Option<Duration>) -> bool {
++    silex_rt_std::sys::futex_wait(futex, expected, timeout)
++}
++
++/// Réveille un fil qui attend sur `futex` ; vrai s'il y en avait un.
++#[inline]
++pub fn futex_wake(futex: &Atomic<u32>) -> bool {
++    silex_rt_std::sys::futex_wake(futex)
++}
++
++/// Réveille tous les fils qui attendent sur `futex`.
++#[inline]
++pub fn futex_wake_all(futex: &Atomic<u32>) {
++    silex_rt_std::sys::futex_wake_all(futex)
++}
+diff --git a/std/src/sys/pal/silex/mod.rs b/std/src/sys/pal/silex/mod.rs
+index dc3caf9..b6af718 100644
+--- a/std/src/sys/pal/silex/mod.rs
++++ b/std/src/sys/pal/silex/mod.rs
+@@ -12,6 +12,8 @@
+ 
+ use crate::io as std_io;
+ 
++pub mod futex;
++
+ // Point d'entrée du processus. La pile est alignée sur 16 octets par le
+ // noyau ; `call` en pousse 8, comme l'attend l'ABI System V à l'entrée
+ // d'une fonction. `rdi` (le mot de départ) passe tel quel à
+diff --git a/std/src/sys/sync/condvar/mod.rs b/std/src/sys/sync/condvar/mod.rs
+index 83cf0ae..e517317 100644
+--- a/std/src/sys/sync/condvar/mod.rs
++++ b/std/src/sys/sync/condvar/mod.rs
+@@ -10,6 +10,7 @@ cfg_select! {
+         target_os = "fuchsia",
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
++        target_os = "silex",
+     ) => {
+         mod futex;
+         pub use futex::Condvar;
+diff --git a/std/src/sys/sync/mutex/mod.rs b/std/src/sys/sync/mutex/mod.rs
+index e3d6ad1..c2adf13 100644
+--- a/std/src/sys/sync/mutex/mod.rs
++++ b/std/src/sys/sync/mutex/mod.rs
+@@ -9,6 +9,7 @@ cfg_select! {
+         target_os = "dragonfly",
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
++        target_os = "silex",
+     ) => {
+         mod futex;
+         pub use futex::Mutex;
+diff --git a/std/src/sys/sync/once/mod.rs b/std/src/sys/sync/once/mod.rs
+index 5796c6d..7b73a1b 100644
+--- a/std/src/sys/sync/once/mod.rs
++++ b/std/src/sys/sync/once/mod.rs
+@@ -19,6 +19,7 @@ cfg_select! {
+         target_os = "dragonfly",
+         target_os = "fuchsia",
+         target_os = "hermit",
++        target_os = "silex",
+     ) => {
+         mod futex;
+         pub use futex::{Once, OnceState};
+diff --git a/std/src/sys/sync/rwlock/mod.rs b/std/src/sys/sync/rwlock/mod.rs
+index 8603fca..ba35756 100644
+--- a/std/src/sys/sync/rwlock/mod.rs
++++ b/std/src/sys/sync/rwlock/mod.rs
+@@ -9,6 +9,7 @@ cfg_select! {
+         target_os = "fuchsia",
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
++        target_os = "silex",
+        target_os = "motor",
+     ) => {
+         mod futex;
+diff --git a/std/src/sys/sync/thread_parking/mod.rs b/std/src/sys/sync/thread_parking/mod.rs
+index 9d5a0a9..f42715d 100644
+--- a/std/src/sys/sync/thread_parking/mod.rs
++++ b/std/src/sys/sync/thread_parking/mod.rs
+@@ -10,6 +10,7 @@ cfg_select! {
+         target_os = "fuchsia",
+         target_os = "motor",
+         target_os = "hermit",
++        target_os = "silex",
+     ) => {
+         mod futex;
+         pub use futex::Parker;
+diff --git a/std/src/sys/thread/mod.rs b/std/src/sys/thread/mod.rs
+index 1bc33cf..2152a5c 100644
+--- a/std/src/sys/thread/mod.rs
++++ b/std/src/sys/thread/mod.rs
+@@ -90,10 +90,10 @@ cfg_select! {
+     }
+     target_os = "silex" => {
+         mod silex;
+-        pub use silex::{sleep, yield_now};
++        pub use silex::{Thread, sleep, yield_now, DEFAULT_MIN_STACK_SIZE};
+         #[expect(dead_code)]
+         mod unsupported;
+-        pub use unsupported::{Thread, available_parallelism, current_os_id, set_name, DEFAULT_MIN_STACK_SIZE};
++        pub use unsupported::{available_parallelism, current_os_id, set_name};
+     }
+     target_os = "vexos" => {
+         mod vexos;
+diff --git a/std/src/sys/thread/silex.rs b/std/src/sys/thread/silex.rs
+index d020478..254e10f 100644
+--- a/std/src/sys/thread/silex.rs
++++ b/std/src/sys/thread/silex.rs
+@@ -1,8 +1,78 @@
+-//! Silex : un seul fil en 0.2.x (création de fils : jalon 4.3). Dormir et
+-//! céder le cœur passent par `silex_rt_std::sys` (aucune capacité :
+-//! `futex_wait` avec échéance, `thread_yield`).
++//! Silex : fils, sommeil, cession du cœur, par `silex_rt_std::sys`.
++//!
++//! Un fil a sa place dans l'espace d'adresses : page de garde jamais
++//! projetée, pile, bloc des variables locales (`thread_local!`) disposé
++//! comme le chargeur de Basalte le fait pour le fil initial, tampon de
++//! messages à lui. Capacités : `memory_create`, `memory_map` et
++//! `thread_create` dans le processus lui-même (`INIT_SELF`),
++//! `notification_create` et `wait` pour sa fin. Dormir : `futex_wait` avec
++//! échéance ; céder le cœur : `thread_yield` (aucune capacité).
+ 
++use crate::io;
++use crate::thread::ThreadInit;
+ use crate::time::Duration;
++use silex_rt_std::sys::ThreadError;
++
++/// Pile d'un fil quand ni le programme ni `RUST_MIN_STACK` n'en disent
++/// rien : 256 Kio, payés au quota du processus à la création du fil.
++pub const DEFAULT_MIN_STACK_SIZE: usize = 256 * 1024;
++
++pub struct Thread {
++    inner: silex_rt_std::sys::Thread,
++}
++
++impl Thread {
++    // unsafe: see thread::Builder::spawn_unchecked for safety requirements
++    pub unsafe fn new(stack: usize, init: Box<ThreadInit>) -> io::Result<Thread> {
++        let data = Box::into_raw(init);
++        let arg = data.expose_provenance() as u64;
++        return match silex_rt_std::sys::thread_spawn(stack, thread_start, arg) {
++            Ok(inner) => Ok(Thread { inner }),
++            Err(why) => {
++                // SAFETY: le fil n'a pas été créé : `data` n'a pas été
++                // consommé, on reprend la boîte pour la rendre.
++                unsafe { drop(Box::from_raw(data)) };
++                Err(error(why))
++            }
++        };
++
++        extern "C" fn thread_start(arg: u64) {
++            // SAFETY: `arg` est la boîte laissée par `new`, reprise une
++            // seule fois, ici.
++            let init = unsafe {
++                Box::from_raw(crate::ptr::with_exposed_provenance_mut::<ThreadInit>(arg as usize))
++            };
++            let rust_start = init.init();
++            rust_start();
++            // SAFETY: le fil finit : les destructeurs de ses variables
++            // locales passent, puis le nettoyage de `std`.
++            unsafe { crate::sys::thread_local::destructors::run() };
++            crate::rt::thread_cleanup();
++        }
++    }
++
++    pub fn join(self) {
++        self.inner.join()
++    }
++}
++
++fn error(why: ThreadError) -> io::Error {
++    match why {
++        ThreadError::TooMany => {
++            io::const_error!(io::ErrorKind::ResourceBusy, "no thread slot left (64 threads at most)")
++        }
++        ThreadError::StackTooLarge => {
++            io::const_error!(io::ErrorKind::InvalidInput, "stack size above what a thread slot holds")
++        }
++        ThreadError::Kernel(
++            silex_rt_std::sys::KernelError::QuotaExceeded
++            | silex_rt_std::sys::KernelError::OutOfMemory,
++        ) => io::const_error!(io::ErrorKind::OutOfMemory, "the kernel refused the thread's memory"),
++        ThreadError::Kernel(_) => {
++            io::const_error!(io::ErrorKind::Uncategorized, "the kernel refused to create the thread")
++        }
++    }
++}
+ 
+ pub fn sleep(dur: Duration) {
+     silex_rt_std::sys::sleep(dur)
+diff --git a/std/src/sys/thread_local/mod.rs b/std/src/sys/thread_local/mod.rs
+index 9a9defd..d155547 100644
+--- a/std/src/sys/thread_local/mod.rs
++++ b/std/src/sys/thread_local/mod.rs
+@@ -30,7 +30,6 @@ cfg_select! {
+         target_os = "zkvm",
+         target_os = "trusty",
+         target_os = "vexos",
+-        target_os = "silex",
+     ) => {
+         mod no_threads;
+         pub use no_threads::{EagerStorage, LazyStorage, thread_local_inner};

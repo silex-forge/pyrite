@@ -8,20 +8,29 @@
 //! - [`line`](mod@line) : découpe de la sortie standard en lignes du journal du
 //!   noyau (logique pure, essayée sur l'hôte et sous Miri) ;
 //! - [`time`] : échéances du noyau, saturées (logique pure) ;
+//! - [`tls`] : bloc des variables locales d'un fil, disposé comme le fait
+//!   le chargeur de Basalte pour le fil initial (logique pure) ;
+//! - [`threads`] : places des fils dans l'espace d'adresses, page de
+//!   garde, et à qui est chaque place (logique pure) ;
 //! - [`fs`] : chemins, erreurs et client du protocole de fichiers
 //!   d'Ardoise, en lecture seule (logique pure, essayée contre un faux
 //!   service) ;
 //! - `sys` (cible Silex seulement) : point de départ, journal, tas,
-//!   sortie, aléa, horloges, sommeil et transport des fichiers, chaque
+//!   sortie, aléa, horloges, sommeil, fils, attentes et transport des
+//!   fichiers, chaque
 //!   appel au noyau avec la capacité qu'il emploie.
 //!
 //! Aucune fonction n'y panique sur une réponse du noyau : une erreur est
 //! rendue à `std` ou, faute d'appelant, mène à une sortie dite.
 #![cfg_attr(not(test), no_std)]
+// Variables locales des fils dans `sys` (comme `std` elle-même).
+#![cfg_attr(target_os = "silex", feature(thread_local))]
 
 pub mod fs;
 pub mod line;
+pub mod threads;
 pub mod time;
+pub mod tls;
 
 #[cfg(target_os = "silex")]
 pub mod sys;

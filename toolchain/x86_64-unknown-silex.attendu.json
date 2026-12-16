@@ -3,6 +3,7 @@
   "cpu": "x86-64",
   "crt-objects-fallback": "false",
   "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+  "has-thread-local": true,
   "linker": "rust-lld",
   "linker-flavor": "gnu-lld",
   "llvm-target": "x86_64-unknown-none-elf",
@@ -14,7 +15,6 @@
     "tier": 3
   },
   "os": "silex",
-  "panic-strategy": "abort",
   "plt-by-default": false,
   "position-independent-executables": true,
   "pre-link-args": {
@@ -30,5 +30,6 @@
     "kind": "inline"
   },
   "static-position-independent-executables": true,
-  "target-pointer-width": 64
+  "target-pointer-width": 64,
+  "tls-model": "local-exec"
 }

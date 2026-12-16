@@ -13,7 +13,10 @@
 #
 # La copie est refaite quand la série, la chaîne ou ce script changent
 # (empreinte dans target/library/.pyrite-empreinte) ; sinon elle est
-# gardée, et Cargo ne reconstruit pas `std`.
+# gardée. Les objets de la cible sont jetés quand `silex-rt-std`, les
+# révisions épinglées ou la cible changent (empreinte dans
+# target/exemples/x86_64-unknown-silex/.pyrite-sources) : Cargo ne le
+# verrait pas.
 #
 # Usage : scripts/std.sh [dossier d'un programme, défaut exemples/hello]
 # Résultat : target/exemples/x86_64-unknown-silex/release/<programme>
@@ -65,6 +68,25 @@ if [[ ! -f "$stamp" || "$(cat "$stamp")" != "$fingerprint" ]]; then
 fi
 
 target_spec="$root/toolchain/x86_64-unknown-silex.json"
+# Cargo ne regarde pas les sources des crates de `-Zbuild-std` (elles sont
+# « hors de l'espace de travail ») : un changement de `silex-rt-std`, des
+# révisions épinglées ou de la cible ne reconstruirait pas `std`. Leur
+# empreinte est gardée avec les objets de la cible, jetés quand elle
+# change.
+objects="$root/target/exemples/x86_64-unknown-silex"
+sources="$(
+    {
+        echo "$fingerprint"
+        find crates/silex-rt-std -type f -not -path '*/target/*' -print0 |
+            sort -z | xargs -0 sha256sum
+        sha256sum basalte.rev ardoise.rev "$target_spec"
+    } | sha256sum | cut -d' ' -f1
+)"
+if [[ ! -f "$objects/.pyrite-sources" || "$(cat "$objects/.pyrite-sources")" != "$sources" ]]; then
+    rm -rf "$objects"
+    mkdir -p "$objects"
+    echo "$sources" >"$objects/.pyrite-sources"
+fi
 # `__CARGO_TESTS_ONLY_SRC_ROOT` : le dossier `library/` que lit
 # `-Zbuild-std` à la place de celui de la chaîne. Ni `libc` ni C :
 # `memcpy`, `memmove`, `memset`, `memcmp` viennent de `compiler_builtins`

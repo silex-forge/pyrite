@@ -37,11 +37,17 @@ fn main() -> ExitCode {
 /// Lance la machine et juge ; `Ok(false)` : le scénario a échoué.
 fn run(options: &Options) -> Result<bool, gres_banc::Error> {
     let kvm = !options.no_kvm && kvm_usable();
-    let mode = if kvm { "avec KVM" } else { "sans KVM" };
+    let mode = format!(
+        "{}, {} cœur(s)",
+        if kvm { "avec KVM" } else { "sans KVM" },
+        options.smp
+    );
     let mut machine = Builder::new(Ovmf::locate("PYRITE")?, &options.work)
         .esp(Esp::Dir(options.esp.clone()))
         .kvm(kvm)
         .debug_exit(true)
+        .arg("-smp")
+        .arg(options.smp.to_string())
         .start()?;
     let got = machine.wait_exit(Duration::from_secs(options.timeout_s))?;
     let log = machine.log();

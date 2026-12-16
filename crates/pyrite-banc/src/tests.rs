@@ -24,6 +24,8 @@ fn parse_reads_every_option() {
         "init: ok",
         "--interdit",
         "std: after",
+        "--smp",
+        "4",
     ]))
     .unwrap();
     assert_eq!(
@@ -36,8 +38,26 @@ fn parse_reads_every_option() {
             timeout_s: 60,
             expected: strings(&["std: a b", "init: ok"]),
             refused: strings(&["std: after"]),
+            smp: 4,
         }
     );
+}
+
+#[test]
+fn parse_refuses_a_bad_core_count() {
+    for bad in ["0", "x", "-1"] {
+        let args = [
+            "--esp",
+            "e",
+            "--travail",
+            "w",
+            "--sortie",
+            "33",
+            "--smp",
+            bad,
+        ];
+        assert!(Options::parse(strings(&args)).is_err(), "{bad}");
+    }
 }
 
 #[test]
@@ -47,6 +67,7 @@ fn parse_defaults() {
     assert!(!options.no_kvm);
     assert_eq!(options.timeout_s, DEFAULT_TIMEOUT_S);
     assert!(options.expected.is_empty() && options.refused.is_empty());
+    assert_eq!(options.smp, 1);
 }
 
 #[test]

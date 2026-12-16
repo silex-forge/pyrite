@@ -15,6 +15,22 @@
 #   liste un dossier, lit des métadonnées, se voit refuser l'écriture et
 #   la sortie de son sous-arbre, et mesure un `sleep` de 10 ms ; QEMU sort
 #   avec 33.
+# - `std-fils` (exemples/fils) : avec `ardoised`, le programme crée des
+#   fils, les synchronise (`Mutex`, `Condvar`, `RwLock`, `Once`, `park`,
+#   canaux, `scope`), emploie `thread_local!` (valeurs propres à chaque
+#   fil, `.tdata` recopiée, destructeurs à la fin du fil), réemploie les
+#   places des fils, borne les piles, tire les clés de `HashMap` et lit des
+#   fichiers depuis quatre fils à la fois ; QEMU sort avec 33.
+# - `std-unwind` (exemples/deroulement, `panic = unwind`) : `catch_unwind`
+#   rattrape une panique, le déroulement détruit ce que tiennent trois
+#   cadres, `join` rend la panique d'un fil, un `Mutex` est empoisonné ;
+#   une panique dans un destructeur pendant un déroulement mène à `abort` :
+#   `init: check std failed` ; QEMU sort avec 35.
+# - `std-pile` (exemples/pile) : un fil déborde de sa pile ; la page de
+#   garde fait une faute, le processus est terminé : `init: check std
+#   failed`, jamais la ligne d'après ni de panique ; QEMU sort avec 35.
+#
+# `--smp <n>` donne n cœurs à la machine (1 par défaut).
 #
 # L'image et la partition de démarrage sont faites par les commandes de
 # Basalte (`cargo xtask image`, `cargo xtask esp`) dans la copie épinglée
@@ -23,17 +39,33 @@
 # La machine est démarrée et le journal jugé par `pyrite-banc`
 # (crates/pyrite-banc), sur le banc QEMU commun `gres-banc` de Grès.
 #
-# Usage : scripts/scenario.sh <std-hello|std-panique|std-fs> [--sans-kvm]
+# Usage : scripts/scenario.sh <scénario> [--sans-kvm] [--smp <n>]
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
 # mémoire.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
 
-name="${1:?usage : scripts/scenario.sh <std-hello|std-panique|std-fs> [--sans-kvm]}"
+usage="usage : scripts/scenario.sh <std-hello|std-panique|std-fs|std-fils|std-pile|std-unwind> [--sans-kvm] [--smp <n>]"
+name="${1:?$usage}"
+shift
 services=()
 kvm=1
-[[ "${2:-}" == "--sans-kvm" ]] && kvm=0
+smp=1
+while (($#)); do
+    case "$1" in
+        --sans-kvm) kvm=0 ;;
+        --smp)
+            smp="${2:?$usage}"
+            shift
+            ;;
+        *)
+            echo "$usage" >&2
+            exit 1
+            ;;
+    esac
+    shift
+done
 
 case "$name" in
     std-hello)
@@ -41,7 +73,7 @@ case "$name" in
         expected=(
             "std: hello from std"
             "std: 1 + 2 + ... + 100 = 5050 (100 values on the heap)"
-            "std: unsupported: fs thread args env"
+            "std: unsupported: fs args env; a thread joined"
             "std: time: sleep 1 ms, Instant, SystemTime, process::id"
             "std: bye from stderr"
             "init: all checks passed"
@@ -80,6 +112,56 @@ case "$name" in
         services=(ardoised)
         exit_expected=33
         ;;
+    std-fils)
+        program=exemples/fils
+        expected=(
+            "fs: serving home"
+            "std: spawn and join: 42, name ouvrier"
+            "std: mutex: 4 threads x 10000 = 40000"
+            "std: thread_local: own values, .tdata copied, 4 destructors run"
+            "std: condvar: 100 items handed over"
+            "std: rwlock: 4 readers and a writer agree"
+            "std: once: initialised once by 8 threads"
+            "std: park: woken by unpark"
+            "std: channel: 1000 messages from 4 threads"
+            "std: scope: borrowed sum 5050"
+            "std: sleep: 4 threads slept together"
+            "std: slots: 200 spawned and joined, 60 detached reclaimed"
+            "std: stack: 4 MiB granted, 1 GiB refused (InvalidInput)"
+            "std: hashmap: random keys differ between threads"
+            "std: fs: 4 threads x 25 reads, same text"
+            "std: available_parallelism: unsupported"
+            "std: mutex uncontended: "
+            "std: bye"
+            "init: all checks passed"
+        )
+        refused=("std: FAILED" "panicked")
+        services=(ardoised)
+        exit_expected=33
+        ;;
+    std-pile)
+        program=exemples/pile
+        expected=(
+            "std: overflowing a thread's stack"
+            "init: check std failed"
+        )
+        refused=("std: survived the overflow" "panicked")
+        exit_expected=35
+        ;;
+    std-unwind)
+        program=exemples/deroulement
+        expected=(
+            "std: catch_unwind: caught \"on purpose\""
+            "std: unwinding: 3 destructors run"
+            "std: thread panic: join gives Err \"in a thread\""
+            "std: mutex: poisoned by a panicking thread"
+            "std: panic in a destructor while unwinding: abort expected"
+            "panic in a destructor during cleanup"
+            "init: check std failed"
+        )
+        refused=("std: FAILED" "std: survived")
+        exit_expected=35
+        ;;
     *)
         echo "scénario inconnu : $name" >&2
         exit 1
@@ -110,7 +192,7 @@ mkdir -p "$work/esp"
 # La machine et le jugement : pyrite-banc, sur le banc commun gres-banc
 # (OVMF par PYRITE_OVMF_CODE et PYRITE_OVMF_VARS, sinon les chemins
 # connus ; journal série relu borné).
-args=(--esp "$work/esp" --travail "$work" --sortie "$exit_expected" --delai 180)
+args=(--esp "$work/esp" --travail "$work" --sortie "$exit_expected" --delai 180 --smp "$smp")
 ((kvm)) || args+=(--sans-kvm)
 for line in "${expected[@]}"; do
     args+=(--attendu "$line")
@@ -120,7 +202,7 @@ for line in "${refused[@]}"; do
 done
 cargo build -q --locked -p pyrite-banc
 if target/debug/pyrite-banc "${args[@]}"; then
-    echo "$name : réussi"
+    echo "$name : réussi ($smp cœur(s))"
 else
     echo "$name : ÉCHEC (journal : $work/serie.log)" >&2
     exit 1

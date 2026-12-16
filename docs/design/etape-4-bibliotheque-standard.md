@@ -279,7 +279,7 @@ Les scénarios QEMU sont démarrés et jugés par `pyrite-banc`
 de Grès (règle « Grès d'abord ») ; seule la composition de l'image reste
 aux commandes de Basalte (`cargo xtask image`, `cargo xtask esp`).
 
-### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.3.1)
+### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.4.0)
 
 Tenu à jour à chaque version. « `Unsupported` » : l'appel rend
 `io::ErrorKind::Unsupported`, sans panique. « panique » : comportement
@@ -296,16 +296,19 @@ journal, puis `abort`, code `EXIT_PANIC`).
 | `std::env::current_dir`, `home_dir`, `temp_dir` | `Unsupported` ou `None` ; le dossier courant de `std::fs` est la racine `/` | idem |
 | `std::time::Instant::now` | **pris en charge** depuis 0.2.1 : horloge monotone du noyau (`clock_now`, aucune capacité), jamais en recul | — |
 | `std::time::SystemTime::now` | **pris en charge** depuis 0.2.1 : heure UTC du noyau ; `UNIX_EPOCH` si le chargeur ne l'a pas transmise (jamais de panique) | — |
-| `std::thread::spawn`, `Builder::spawn` | `Unsupported` (`spawn` panique, `Builder::spawn` rend l'erreur) | 4.3 (exige A3) |
+| `std::thread::spawn`, `Builder::spawn`, `join`, `scope`, `park`/`unpark`, noms des fils | **pris en charge** depuis 0.4.0 (9.3) : 64 fils vivants au plus (le fil initial en plus ; au-delà `ResourceBusy`), pile de 256 Kio par défaut et de 64 Mio moins le bloc au plus (au-delà `InvalidInput`), payée au quota du processus (refus : `OutOfMemory`) | — |
+| débordement de la pile d'un fil | faute sur la page de garde : le noyau termine le processus (cause `Fault`) ; pas de ligne `has overflowed its stack` (un processus n'apprend pas sa propre faute : A19) | quand Basalte le permettra |
+| `std::thread::available_parallelism` | `Err` (aucun appel ne donne le nombre de cœurs à un processus sans capacité : A18) | quand Basalte le permettra |
+| `std::thread::current().id()` | **pris en charge** (compteur de `std`) ; `current_os_id` : `None` (les poignées de fils ne sont pas des numéros) | — |
 | `std::thread::sleep`, `yield_now` | **pris en charge** depuis 0.2.1 : `futex_wait` avec échéance sur un mot du processus (aucune capacité), réveil au battement de la minuterie ; `thread_yield` | — |
-| `thread_local!` | variante statique d'un seul fil (comme UEFI), sans `PT_TLS` | 4.3 (exige A3) |
-| `Mutex`, `RwLock`, `Condvar`, `Once` | variantes d'un seul fil | 4.3 |
+| `thread_local!`, `#[thread_local]` | **pris en charge** depuis 0.4.0 : variables locales natives (`PT_TLS`, modèle `local-exec`), bloc du fil initial posé par le chargeur de Basalte, celui des autres par `std` ; destructeurs à la fin de chaque fil créé, pas à la fin du fil initial (comme Hermit) | — |
+| `Mutex`, `RwLock`, `Condvar`, `Once`, `OnceLock`, `Barrier`, canaux | **pris en charge** depuis 0.4.0 : variantes *futex* de `std`, sans appel au noyau hors contention (`futex_wait` avec échéance absolue, `futex_wake`) | — |
 | `std::process::Command` | `Unsupported` | 4.4 |
 | `std::process::id` | 0, sans panique (depuis 0.2.1) : Basalte ne donne à un processus aucun numéro de lui-même | quand le bloc de démarrage le portera |
 | `std::net` | `Unsupported` | étape 7 |
 | `std::io::stdin` | vide (lit 0 octet) | 4.4 (tuyaux) |
-| `std::random`, clés de `HashMap` | `rdrand` ; sans lui, `abort` pour `random`, compteur de cycles pour les clés de `HashMap` | 4.3 |
-| `panic = unwind`, `catch_unwind` | non : `panic = abort` seulement | 4.3 |
+| `std::random`, clés de `HashMap` | `rdrand` (aucun appel au noyau) ; sans lui, `abort` pour `random`, compteur de cycles pour les clés de `HashMap` (qui ne protègent alors que des collisions provoquées) | — |
+| `panic = unwind`, `catch_unwind` | **pris en charge** depuis 0.4.0 pour un programme construit avec `panic = unwind` (la cible le prend par défaut ; les exemples restent en `abort` sauf `std-unwind`) : crate `unwinding` (comme Xous), tables de `.eh_frame_hdr` lues au bloc de contrôle du fil ; panique dans un destructeur pendant un déroulement : `abort` | — |
 | `std::backtrace` | non capturée | hors étape 4 |
 
 Pris en charge : `println!`, `eprintln!` (au journal du noyau, une ligne
@@ -316,8 +319,10 @@ erreur si le processus n'a pas de capacité `log`), allocation (`Vec`,
 `String`, `Box`… sur un tas de 1 Gio d'adresses pris par tranches de
 2 Mio ; un refus du noyau mène à `handle_alloc_error`, donc à `abort`),
 `process::exit`, `abort`, retour de `main` (code de sortie), panique
-(message au journal, puis `abort`), `Instant`, `SystemTime`, `sleep`
-(depuis 0.2.1), lecture de fichiers (depuis 0.3.0).
+(message au journal, puis `abort`, ou déroulement avec `panic = unwind`),
+`Instant`, `SystemTime`, `sleep` (depuis 0.2.1), lecture de fichiers
+(depuis 0.3.0), fils, variables locales, verrous, déroulement (depuis
+0.4.0).
 
 Les fichiers passent par `silex-rt-std` : `fs` (chemins, erreurs, client
 du protocole, essayés sur l'hôte et sous Miri contre un faux service au
@@ -327,6 +332,44 @@ tampon de messages du fil). `ardoise-proto` est une dépendance de
 `std` par sa fonctionnalité `rustc-dep-of-std` (exigence A16, publiée par
 Ardoise 0.14.1 et épinglée depuis Pyrite 0.3.1 ; le correctif provisoire
 de 0.3.0 est retiré).
+
+### 9.3 Fils (depuis 0.4.0)
+
+Un fil a sa **place** de 64 Mio d'adresses, à partir de 1 Tio (loin du
+tas, à 512 Gio) ; 64 places. De bas en haut : une page de garde jamais
+projetée, la pile, le bloc des variables locales, une page de tampon de
+messages ; le reste de la place n'est pas projeté. Pile, bloc et tampon
+sont une seule `Memory` (`memory_create` au compte du processus,
+`memory_map` par la poignée du processus lui-même), projetée d'un tenant.
+
+- **Variables locales.** La cible a `has-thread-local` et le modèle
+  `local-exec`. Le chargeur de Basalte pose le bloc du fil initial
+  (exigence A3, variante II : variables sous `FS`, bloc de contrôle à
+  `FS` : `fs:0` lui-même, `fs:8`/`fs:16` adresse et taille de
+  `.eh_frame_hdr`). Pour un fil créé, `std` lit le `PT_TLS` dans ses
+  propres en-têtes de programme (`__ehdr_start`), écrit le bloc à la même
+  disposition (`silex_rt_std::tls`, comparée à `basalte-elf` par les
+  essais de l'hôte), recopie `fs:8`/`fs:16`, et donne le pointeur de fil
+  à `thread_create` (`fs_base` du `ThreadSpec`, l'équivalent de
+  `thread_set_tls` au départ du fil).
+- **Départ et fin.** Le sommet de la pile porte l'entrée, son argument et
+  l'adresse du tampon de messages du fil ; un trampoline aligne la pile
+  (`call`), retient le tampon, appelle l'entrée de `std` (qui passe les
+  destructeurs des variables locales), puis `thread_exit`. Le noyau
+  signale alors la notification de fin, que `join` attend (`wait`).
+- **Places réemployées.** Le noyau rend la mémoire d'un objet détruit par
+  pas bornés à chaque battement : des créations rapprochées (200 fils
+  l'un après l'autre) épuisaient le quota avant que les projections ne
+  soient rendues (vu sous QEMU). Une place libre garde donc la projection
+  de son dernier fil, réemployée telle quelle par le suivant qui y tient
+  (`Slots::claim_for`) : la mémoire gardée est celle du plus grand nombre
+  de fils vivants à la fois. Un `JoinHandle` lâché détache la place ; elle
+  est rendue par une création suivante une fois le fil fini.
+- **Fichiers.** Chaque fil a son tampon de messages : `std::fs` marche
+  depuis plusieurs fils à la fois (le `KernelLink` n'est pas `Send`).
+- **Attentes.** `sys/pal/silex/futex.rs` : `futex_wait` (échéance
+  absolue, jamais 0 ; seule l'échéance rend faux), `futex_wake`,
+  `futex_wake_all` (Basalte recommence par pas de `FUTEX_STEP`).
 
 ## 10. Cibles mesurables
 
@@ -350,7 +393,7 @@ communes : [`etape-4-0-regles-communes.md`](../plans/etape-4-0-regles-communes.m
 |---|---|---|---|
 | [4.1](../plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | Série de correctifs, cible, construction ~~B~~ par la voie légère (9.1) ; `std` minimale (allocation, `stdout`, `exit`, `abort`, `panic = abort` provisoire) ; fils et `thread_local!` natif reportés (A3) | scénario `std-hello` : `std: hello from std` au journal du noyau, code de sortie 0 (livré) ; `std-panique` : message de panique puis `abort` (livré) ; `std-tls` : reporté, exige A3 |
 | [4.2](../plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | `fs`, `env`, temps ; espace de noms, dossier courant, environnement dans le bloc de démarrage ; **livré en 0.3.0 : temps, `fs` en lecture seule sur `ardoised` ; `env` vide faute de bloc de démarrage ; écriture à suivre** | scénario `std-fs` : écrire, lire, renommer, lister, supprimer sous `/data` ; `metadata().modified()` à moins de 1 s de `SystemTime::now()` ; `File::open("/system/…")` sans préfixe → `NotFound` ; `..` au-delà de `/data` → `NotFound` ; résultat vérifié hors ligne par `xtask disk ls` |
-| [4.3](../plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | Fils, synchronisation, `park`, déroulement (`panic = unwind`), aléa | scénario `std-sync` : 8 fils, canal, `Mutex`, `Condvar`, `RwLock` : somme attendue ; `catch_unwind` d'une panique → `std: caught`; deux lancements → graines de `HashMap` différentes |
+| [4.3](../plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | Fils, synchronisation, `park`, déroulement (`panic = unwind`), aléa | scénario `std-fils` (livré, 1 et 4 cœurs) : fils, `Mutex` (4 × 10 000), `Condvar`, `RwLock`, `Once`, `park`, canaux, `scope`, `thread_local!`, places réemployées, piles bornées, clés de `HashMap` différentes d'un fil à l'autre, fichiers lus par 4 fils ; `std-unwind` (livré) : `catch_unwind`, destructeurs, panique d'un fil, double panique → `abort` ; `std-pile` (livré) : débordement → faute |
 | [4.4](../plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | `process`, tuyaux, `std::os::silex` | scénario `std-process` : un parent lance un enfant avec arguments, environnement et sortie en tuyau, lit `bonjour 42`, code de sortie 3 ; l'enfant liste son espace de noms → exactement `/config /cache /data` ; avec `namespace("/src", …)` → `/src` en plus |
 | [4.5](../plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | Exécuteur de tests sous QEMU (`runner` de `cargo` → `xtask`), crates ordinaires vendues | scénario `std-tests` : une sélection des tests de `std` (fichiers, fils, processus, collections, formatage) et les tests de `regex`, `serde_json`, `memchr` (vendues pour les tests, licences permissives à vérifier, listées dans `docs/dependencies.md`) passent sur Silex — liste des tests et nombre de réussites comparés à l'hôte ; mesures de 10 consignées dans le CHANGELOG |
 

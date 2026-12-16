@@ -1,0 +1,27 @@
+# Scénario `std-fils` : un programme `std` crée des fils (chacun sa place :
+# page de garde, pile, bloc des variables locales, tampon de messages), les
+# synchronise (`Mutex`, `Condvar`, `RwLock`, `Once`, `park`, canaux), emploie
+# `thread_local!` et lit des fichiers du service d'Ardoise depuis plusieurs
+# fils à la fois, sur un noyau livré.
+#
+# Les fils ne demandent aucune capacité au manifeste : ils sont créés dans
+# le processus lui-même, au compte de son quota (pile de 256 Kio par
+# défaut, jusqu'à 80 fils vivants dans l'essai des places).
+[system]
+reserve = 96M
+
+[fs]
+source = boot:ardoised
+caps = [receive, log]
+quota = 24M
+priority = service
+restart = 5/30s
+
+[std]
+source = boot:std-fils
+after = [fs]
+caps = [endpoint:fs, log]
+quota = 48M
+priority = service
+restart = never
+role = check

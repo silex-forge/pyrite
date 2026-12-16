@@ -1,0 +1,90 @@
+diff --git a/panic_unwind/src/lib.rs b/panic_unwind/src/lib.rs
+index fc0a627..be45583 100644
+--- a/panic_unwind/src/lib.rs
++++ b/panic_unwind/src/lib.rs
+@@ -50,6 +50,7 @@ cfg_select! {
+         all(target_family = "windows", target_env = "gnu"),
+         target_os = "psp",
+         target_os = "xous",
++        target_os = "silex",
+         target_os = "solid_asp3",
+         all(target_family = "unix", not(any(target_os = "espidf", target_os = "nuttx"))),
+         all(target_vendor = "fortanix", target_env = "sgx"),
+diff --git a/std/src/sys/pal/silex/mod.rs b/std/src/sys/pal/silex/mod.rs
+index b6af718..b0fbb7c 100644
+--- a/std/src/sys/pal/silex/mod.rs
++++ b/std/src/sys/pal/silex/mod.rs
+@@ -14,6 +14,27 @@ use crate::io as std_io;
+ 
+ pub mod futex;
+ 
++/// Déroulement (`panic = unwind`) : la crate `unwinding` (comme Xous) lit
++/// les tables de `.eh_frame_hdr`, dont le chargeur de Basalte met l'adresse
++/// au bloc de contrôle de chaque fil (`fs:8`, recopié par `std` dans celui
++/// des fils qu'elle crée). Aucun appel au noyau. Posé même pour
++/// `panic = abort` (la crate `unwind` est toujours là ; rien ne la lit
++/// alors) : `-Zbuild-std-features` ne dit pas toujours `panic-unwind`.
++mod eh_unwinding {
++    pub(crate) struct EhFrameFinder;
++    pub(crate) static EH_FRAME_SETTINGS: EhFrameFinder = EhFrameFinder;
++
++    unsafe impl unwind::EhFrameFinder for EhFrameFinder {
++        fn find(&self, _pc: usize) -> Option<unwind::FrameInfo> {
++            let (address, _) = silex_rt_std::sys::eh_frame_hdr()?;
++            Some(unwind::FrameInfo {
++                text_base: None,
++                kind: unwind::FrameInfoKind::EhFrameHdr(usize::try_from(address).ok()?),
++            })
++        }
++    }
++}
++
+ // Point d'entrée du processus. La pile est alignée sur 16 octets par le
+ // noyau ; `call` en pousse 8, comme l'attend l'ABI System V à l'entrée
+ // d'une fonction. `rdi` (le mot de départ) passe tel quel à
+@@ -38,6 +59,7 @@ extern "C" fn silex_start(word: u64) -> ! {
+     // qu'`init` a mis en `rdi` ; c'est le premier appel à
+     // `silex_rt_std::sys`.
+     unsafe { silex_rt_std::sys::start(word) };
++    unwind::set_custom_eh_frame_finder(&eh_unwinding::EH_FRAME_SETTINGS).ok();
+ 
+     unsafe extern "C" {
+         fn main(argc: i32, argv: *const *const u8) -> i32;
+diff --git a/std/src/sys/personality/mod.rs b/std/src/sys/personality/mod.rs
+index eabef92..ad0e452 100644
+--- a/std/src/sys/personality/mod.rs
++++ b/std/src/sys/personality/mod.rs
+@@ -32,6 +32,7 @@ cfg_select! {
+         all(target_family = "windows", target_env = "gnu"),
+         target_os = "psp",
+         target_os = "xous",
++        target_os = "silex",
+         target_os = "solid_asp3",
+         all(target_family = "unix", not(target_os = "espidf"), not(target_os = "l4re"), not(target_os = "nuttx")),
+         all(target_vendor = "fortanix", target_env = "sgx"),
+diff --git a/unwind/Cargo.toml b/unwind/Cargo.toml
+index f02744a..9af11aa 100644
+--- a/unwind/Cargo.toml
++++ b/unwind/Cargo.toml
+@@ -19,7 +19,7 @@ core = { path = "../rustc-std-workspace-core", package = "rustc-std-workspace-co
+ [target.'cfg(not(all(windows, target_env = "msvc")))'.dependencies]
+ libc = { version = "0.2.140", features = ['rustc-dep-of-std'], default-features = false }
+ 
+-[target.'cfg(target_os = "xous")'.dependencies]
++[target.'cfg(any(target_os = "xous", target_os = "silex"))'.dependencies]
+ unwinding = { version = "0.2.7", features = ['rustc-dep-of-std', 'unwinder', 'fde-custom'], default-features = false }
+ 
+ [features]
+diff --git a/unwind/src/lib.rs b/unwind/src/lib.rs
+index cce6ca7..03892d3 100644
+--- a/unwind/src/lib.rs
++++ b/unwind/src/lib.rs
+@@ -37,7 +37,7 @@ cfg_select! {
+         mod libunwind;
+         pub use libunwind::*;
+     }
+-    target_os = "xous" => {
++    any(target_os = "xous", target_os = "silex") => {
+         mod unwinding;
+         pub use unwinding::*;
+     }

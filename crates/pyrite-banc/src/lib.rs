@@ -27,11 +27,13 @@ pub struct Options {
     pub expected: Vec<String>,
     /// Lignes que le journal ne doit pas contenir.
     pub refused: Vec<String>,
+    /// Cœurs de la machine (`-smp`), 1 au moins.
+    pub smp: u32,
 }
 
 /// Usage, rendu avec chaque erreur de ligne de commande.
 pub const USAGE: &str = "usage : pyrite-banc --esp <dossier> --travail <dossier> --sortie <code> \
-[--sans-kvm] [--delai <s>] [--attendu <ligne>]… [--interdit <ligne>]…";
+[--sans-kvm] [--delai <s>] [--smp <cœurs>] [--attendu <ligne>]… [--interdit <ligne>]…";
 
 impl Options {
     /// Lit les arguments (sans le nom du programme).
@@ -48,6 +50,7 @@ impl Options {
         let mut timeout_s = DEFAULT_TIMEOUT_S;
         let mut expected = Vec::new();
         let mut refused = Vec::new();
+        let mut smp = 1;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             if arg == "--sans-kvm" {
@@ -72,6 +75,11 @@ impl Options {
                         .parse()
                         .map_err(|_| format!("--delai : secondes attendues, lu « {value} »"))?;
                 }
+                "--smp" => {
+                    smp = value.parse().ok().filter(|&n: &u32| n > 0).ok_or_else(|| {
+                        format!("--smp : cœurs attendus (1 au moins), lu « {value} »")
+                    })?;
+                }
                 "--attendu" => expected.push(value),
                 "--interdit" => refused.push(value),
                 _ => return Err(format!("option inconnue : {arg}")),
@@ -85,6 +93,7 @@ impl Options {
             timeout_s,
             expected,
             refused,
+            smp,
         })
     }
 }

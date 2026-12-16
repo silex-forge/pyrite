@@ -2,6 +2,18 @@
 
 Plan du jalon 4.3 · Règles communes : [etape-4-0-regles-communes.md](etape-4-0-regles-communes.md)
 
+**État (0.4.0, livré en une version)** : fils (places avec page de garde,
+variables locales natives, tampon de messages par fil), verrous *futex*,
+`park`, déroulement (`unwinding`, `fde-custom`), clés de `HashMap` sur
+`rdrand`. Scénarios livrés : `std-fils` (1 et 4 cœurs, avec et sans
+KVM ; il tient lieu de `std-sync` et de `std-rand` : clés différentes
+d'un fil à l'autre), `std-unwind`, `std-pile`. Écarts : `std-stack` sans
+la ligne de débordement (A19) ; `std-futex-cost` sans compteur d'appels
+(Basalte n'en donne pas au processus) : le `Mutex` non contesté est
+mesuré (13 ns sous KVM) et ne fait aucun appel par construction (variante
+*futex* de `std`) ; `available_parallelism` attend A18 ; mesures à 8 fils
+contestés reportées au jalon 4.5.
+
 **Prouve** : les primitives de `std` sont celles de la variante *futex*,
 sans appel système hors contention ; `panic = unwind` fonctionne
 (`catch_unwind`, destructeurs exécutés pendant le déroulement).

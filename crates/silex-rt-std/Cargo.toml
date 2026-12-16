@@ -30,5 +30,10 @@ ardoise-proto = { path = "../../target/ardoise/crates/ardoise-proto" }
 basalte-abi = { path = "../../target/basalte/lib/abi" }
 basalte-sys = { path = "../../target/basalte/user/sys", features = ["alloc", "start"] }
 
+# Essais de l'hôte : la disposition du bloc des variables locales comparée
+# à celle du chargeur de Basalte, qui pose le bloc du fil initial.
+[dev-dependencies]
+basalte-elf = { path = "../../target/basalte/lib/elf" }
+
 [lints]
 workspace = true

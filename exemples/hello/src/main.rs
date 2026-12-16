@@ -3,7 +3,7 @@
 //!
 //! Le scénario attend au journal du noyau, signées du nom du service :
 //! `std: hello from std`, puis `std: 1 + 2 + ... + 100 = 5050 (100 values
-//! on the heap)`, puis `std: unsupported: fs thread args env`, puis
+//! on the heap)`, puis `std: unsupported: fs args env; a thread joined`, puis
 //! `std: time: sleep 1 ms, Instant, SystemTime, process::id`, puis
 //! `std: bye from stderr` (sur `stderr`, en trois écritures : une seule
 //! ligne du journal).
@@ -25,24 +25,21 @@ fn main() -> ExitCode {
     line.push_str(&sum.to_string());
     println!("{line} ({} values on the heap)", values.len());
 
-    // Fichiers et fils : pas encore de service ni de fils (jalons 4.2,
-    // 4.3) ; arguments et environnement : pas encore de bloc de démarrage.
+    // Fichiers : pas de service de fichiers dans ce scénario ; arguments et
+    // environnement : pas encore de bloc de démarrage. Un fil, oui
+    // (depuis 0.4.0).
     let fs = std::fs::read("/config/hello").map_err(|e| e.kind());
     let thread = std::thread::Builder::new()
-        .spawn(|| ())
-        .map(|_| ())
-        .map_err(|e| e.kind());
+        .spawn(|| 2 + 2)
+        .map_err(|e| e.kind())
+        .map(|handle| handle.join().ok());
     let args = std::env::args_os().count();
     let env = std::env::vars_os().count();
-    if fs != Err(ErrorKind::Unsupported)
-        || thread != Err(ErrorKind::Unsupported)
-        || args != 0
-        || env != 0
-    {
+    if fs != Err(ErrorKind::Unsupported) || thread != Ok(Some(4)) || args != 0 || env != 0 {
         eprintln!("unexpected: fs {fs:?} thread {thread:?} args {args} env {env}");
         return ExitCode::FAILURE;
     }
-    println!("unsupported: fs thread args env");
+    println!("unsupported: fs args env; a thread joined");
 
     // Le temps : jamais de panique ; `sleep` ne rend pas la main avant
     // l'heure, `Instant` ne recule pas.

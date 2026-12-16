@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0 — 2026-12-16 · « Plusieurs fils »
+
+Jalon 4.3 : fils, variables locales, verrous, déroulement, aléa.
+
+- **Fils** (`thread::spawn`, `Builder`, `join`, `scope`, noms, `park`/`unpark`) : chaque fil a sa place de 64 Mio d'adresses à partir de 1 Tio — page de garde jamais projetée, pile (256 Kio par défaut), bloc des variables locales, tampon de messages à lui — dans une seule `Memory` projetée par la poignée du processus lui-même ; `thread_create` avec `FS` déjà posé, notification de fin attendue par `join`. 64 fils vivants au plus (`ResourceBusy` au-delà), pile trop grande `InvalidInput`, quota épuisé `OutOfMemory` : jamais de panique. Logique pure (`silex_rt_std::threads` : disposition des places, à qui est chaque place) essayée sur l'hôte et sous Miri, accès concurrents compris.
+- **Places réemployées** : le noyau rend la mémoire d'un objet détruit par pas bornés à chaque battement ; 200 créations rapprochées épuisaient le quota (rouge vu sous QEMU : `OutOfMemory` au 169ᵉ fil). Une place libre garde la projection de son dernier fil pour le suivant ; un `JoinHandle` lâché détache la place, rendue par une création suivante une fois le fil fini. Constat écrit pour Basalte (A20).
+- **`thread_local!` natif** : la cible a `has-thread-local` (modèle `local-exec`) ; le bloc du fil initial est celui du chargeur de Basalte (A3), celui de chaque fil créé est écrit par `std` à la même disposition (`silex_rt_std::tls`, comparée à `basalte-elf` pour toutes les formes de segment ; une mutation de l'écart est rejetée), `.tdata` recopiée de l'image chargée, `fs:8`/`fs:16` recopiés. Destructeurs à la fin de chaque fil créé.
+- **Verrous** : `Mutex`, `Condvar`, `RwLock`, `Once`, `park` prennent les variantes *futex* de `std` (`sys/pal/silex/futex.rs` : `futex_wait` à échéance absolue jamais nulle, seule l'échéance rend faux ; `futex_wake`) ; aucun appel au noyau hors contention ; `Mutex` non contesté mesuré à 13 ns sous KVM.
+- **Déroulement** (`panic = unwind`) : la cible le prend par défaut, la crate `unwinding` (comme Xous) lit `.eh_frame_hdr` à `fs:8` ; `catch_unwind`, destructeurs pendant le déroulement, panique d'un fil rendue par `join`, `Mutex` empoisonné ; panique dans un destructeur pendant un déroulement → `abort`. Rouge vu d'abord (`failed to initiate panic, error 5` : le chercheur de tables n'était posé que sous `panic-unwind`, que `-Zbuild-std-features` retire), puis vert. Les exemples restent en `panic = abort`, sauf `std-unwind`.
+- **Fichiers depuis plusieurs fils** : chaque fil appelle le service par son propre tampon de messages.
+- **Aléa** : clés de `HashMap` sur `rdrand` (repli : compteur de cycles), différentes d'un fil à l'autre (scénario).
+- **Correctifs** `0009-silex-fils-verrous-variables-locales.patch` et `0010-silex-deroulement.patch` ; `0001`–`0008` inchangés.
+- **Défaut corrigé dans `scripts/std.sh`** : Cargo ne reconstruit pas les crates de `-Zbuild-std` quand leurs sources changent ; une modification de `silex-rt-std` seule n'entrait pas dans `std` (vu en mettant au point les places). Les objets de la cible sont jetés quand `silex-rt-std`, les révisions épinglées ou la cible changent.
+- **Scénarios** : `std-fils` (sur 1 et 4 cœurs), `std-unwind`, `std-pile` (débordement de pile → faute sur la page de garde, processus terminé, jamais la ligne d'après) ; `std-hello` rejoint un fil. `pyrite-banc --smp <n>`, `scenario.sh --smp <n>`. La porte exige un `PT_TLS` et le premier segment à l'adresse 0.
+- **Non pris en charge** (conception, 9.2) : `available_parallelism` (A18), ligne `has overflowed its stack` (A19), destructeurs des variables locales du fil initial.
+- README, conception (9.2, 9.3 nouvelle, jalons), plan 4.3 (état), exigences amont (A3 employé, A18, A19, A20), `NOTICE` (`unwinding`) à jour.
+
 ## 0.3.1 — 2026-12-16 · « Une ligne est une ligne »
 
 - **Ardoise `819997f` (0.14.1) épinglée** (`ardoise.rev`) : elle publie la fonctionnalité `rustc-dep-of-std` sur `ardoise-proto` (exigence A16) ; le correctif provisoire `toolchain/amont/ardoise-0001-rustc-dep-of-std.patch` est retiré, `std` se construit sur la copie intacte. Ardoise et Pyrite épinglent désormais le même Basalte (`f033be2`).
