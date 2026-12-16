@@ -1,106 +1,175 @@
-//! Découpe d'un texte en lignes du journal du noyau.
+//! Découpe de la sortie standard en lignes du journal du noyau.
 //!
-//! Basalte écrit une ligne par appel `log_write`, de 1 à [`LINE_MAX`]
-//! octets ; un saut de ligne final est retiré, tout autre octet hors de
-//! l'ASCII imprimable devient `?`. La sortie standard de `std` arrive ici
-//! par morceaux quelconques (ligne entière par `LineWriter`, ou non
-//! tamponnée pour `stderr`) : [`next_piece`] dit combien d'octets envoyer
-//! au prochain appel et combien en consommer.
+//! Basalte écrit une ligne par appel `log_write`, de 0 à [`LINE_MAX`]
+//! octets ; tout octet hors de l'ASCII imprimable devient `?`. La sortie
+//! de `std` arrive par morceaux quelconques : `eprintln!("a {x}")` fait
+//! trois écritures (`a `, `x`, le saut). [`LineBuffer`] les rassemble et
+//! ne rend au journal que des lignes entières :
+//!
+//! - un saut de ligne finit la ligne (rendue sans lui ; une ligne vide
+//!   reste une ligne) ;
+//! - une ligne de [`LINE_MAX`] octets sans saut est rendue pleine, et un
+//!   saut qui la suit aussitôt est absorbé (pas de ligne vide en plus) ;
+//! - [`LineBuffer::flush`] rend un reste sans saut (fin du processus,
+//!   `flush` explicite).
 
 /// Octets d'une ligne du journal, au plus (`LOG_LINE_MAX` de Basalte).
 pub const LINE_MAX: usize = 120;
 
-/// Le prochain appel au journal pour un texte.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Piece {
-    /// Octets à envoyer (début du texte) : 0 seulement pour un texte vide,
-    /// jamais plus de [`LINE_MAX`].
-    pub send: usize,
-    /// Octets du texte que l'appel couvre : `send`, ou `send + 1` quand le
-    /// saut de ligne qui suit une ligne pleine est absorbé.
-    pub consumed: usize,
+/// Une ligne en cours, sans allocation.
+#[derive(Debug)]
+pub struct LineBuffer {
+    bytes: [u8; LINE_MAX],
+    len: usize,
+    /// La dernière ligne rendue était pleine : un saut qui suit aussitôt
+    /// lui appartient.
+    cut: bool,
 }
 
-/// Le prochain morceau de `text` :
-/// - jusqu'au premier saut de ligne compris, s'il tient dans une ligne ;
-/// - une ligne pleine suivie d'un saut : la ligne est envoyée sans le saut,
-///   que le noyau aurait retiré, et le saut est consommé avec elle ;
-/// - sinon (pas de saut dans les `LINE_MAX + 1` premiers octets), au plus
-///   `LINE_MAX` octets : une ligne trop longue est coupée en lignes pleines.
-pub fn next_piece(text: &[u8]) -> Piece {
-    // Un saut parmi les `LINE_MAX + 1` premiers octets : la position est
-    // donc au plus `LINE_MAX`, et les sommes ci-dessous ne débordent pas.
-    match text
-        .iter()
-        .take(LINE_MAX.saturating_add(1))
-        .position(|&b| b == b'\n')
-    {
-        Some(at) if at < LINE_MAX => {
-            let send = at.saturating_add(1);
-            Piece {
-                send,
-                consumed: send,
+impl Default for LineBuffer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LineBuffer {
+    /// Aucune ligne en cours.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            bytes: [0; LINE_MAX],
+            len: 0,
+            cut: false,
+        }
+    }
+
+    /// Ajoute `text` ; rend à `emit` chaque ligne finie, sans son saut.
+    /// La première erreur de `emit` est rendue ; la ligne fautive est
+    /// perdue, le reste de `text` n'est pas lu.
+    ///
+    /// # Errors
+    ///
+    /// Celle de `emit`.
+    pub fn push<E>(
+        &mut self,
+        text: &[u8],
+        emit: &mut impl FnMut(&[u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for &byte in text {
+            let cut = core::mem::take(&mut self.cut);
+            if byte == b'\n' {
+                if cut && self.len == 0 {
+                    continue;
+                }
+                self.emit(emit)?;
+                continue;
+            }
+            if let Some(slot) = self.bytes.get_mut(self.len) {
+                *slot = byte;
+                self.len = self.len.saturating_add(1);
+            }
+            if self.len == LINE_MAX {
+                self.emit(emit)?;
+                self.cut = true;
             }
         }
-        Some(at) => Piece {
-            send: at,
-            consumed: at.saturating_add(1),
-        },
-        None => {
-            let send = text.len().min(LINE_MAX);
-            Piece {
-                send,
-                consumed: send,
-            }
+        Ok(())
+    }
+
+    /// Rend le reste sans saut, s'il y en a un.
+    ///
+    /// # Errors
+    ///
+    /// Celle de `emit`.
+    pub fn flush<E>(&mut self, emit: &mut impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
+        self.cut = false;
+        if self.len == 0 {
+            return Ok(());
         }
+        self.emit(emit)
+    }
+
+    fn emit<E>(&mut self, emit: &mut impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
+        let line = self.bytes.get(..self.len).unwrap_or(&[]);
+        let result = emit(line);
+        self.len = 0;
+        result
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+
     use super::*;
 
-    fn piece(send: usize, consumed: usize) -> Piece {
-        Piece { send, consumed }
+    /// Lignes rendues pour ces écritures successives, puis `flush`.
+    fn lines(writes: &[&[u8]]) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut buffer = LineBuffer::new();
+        let mut emit = |line: &[u8]| -> Result<(), ()> {
+            out.push(line.to_vec());
+            Ok(())
+        };
+        for write in writes {
+            buffer.push(write, &mut emit).unwrap_or(());
+        }
+        buffer.flush(&mut emit).unwrap_or(());
+        out
+    }
+
+    fn owned(lines: &[&[u8]]) -> Vec<Vec<u8>> {
+        lines.iter().map(|l| l.to_vec()).collect()
     }
 
     #[test]
-    fn empty_text_sends_nothing() {
-        assert_eq!(next_piece(b""), piece(0, 0));
+    fn pieces_of_one_line_make_one_line() {
+        // `eprintln!("FAILED {why}")` : trois écritures, une ligne.
+        assert_eq!(
+            lines(&[b"FAILED ", b"read: not found", b"\n"]),
+            owned(&[b"FAILED read: not found"])
+        );
     }
 
     #[test]
-    fn a_line_goes_with_its_newline() {
-        assert_eq!(next_piece(b"abc\n"), piece(4, 4));
-        assert_eq!(next_piece(b"a\nb\n"), piece(2, 2));
-        assert_eq!(next_piece(b"\n"), piece(1, 1));
+    fn newlines_end_lines_and_empty_lines_stay() {
+        assert_eq!(lines(&[b"a\nb\n"]), owned(&[b"a", b"b"]));
+        assert_eq!(lines(&[b"\n"]), owned(&[b""]));
+        assert_eq!(lines(&[b"a\n\nb\n"]), owned(&[b"a", b"", b"b"]));
     }
 
     #[test]
-    fn text_without_newline_is_sent_as_is() {
-        assert_eq!(next_piece(b"abc"), piece(3, 3));
+    fn flush_gives_the_rest() {
+        assert_eq!(lines(&[b"abc"]), owned(&[b"abc"]));
+        assert_eq!(lines(&[]), owned(&[]));
     }
 
     #[test]
-    fn line_of_max_minus_one_with_newline_fits() {
-        let mut text = [b'x'; LINE_MAX];
-        text[LINE_MAX - 1] = b'\n';
-        assert_eq!(next_piece(&text), piece(LINE_MAX, LINE_MAX));
+    fn a_full_line_absorbs_the_newline_after_it() {
+        let mut text = vec![b'x'; LINE_MAX];
+        text.push(b'\n');
+        assert_eq!(lines(&[&text]), vec![vec![b'x'; LINE_MAX]]);
+        // Le saut peut venir à l'écriture suivante.
+        assert_eq!(
+            lines(&[&text[..LINE_MAX], b"\n", b"y\n"]),
+            vec![vec![b'x'; LINE_MAX], b"y".to_vec()]
+        );
     }
 
     #[test]
-    fn full_line_absorbs_its_newline() {
-        let mut text = [b'x'; LINE_MAX + 1];
-        text[LINE_MAX] = b'\n';
-        assert_eq!(next_piece(&text), piece(LINE_MAX, LINE_MAX + 1));
+    fn a_long_line_is_cut_into_full_lines() {
+        let mut text = vec![b'x'; 150];
+        text.push(b'\n');
+        assert_eq!(lines(&[&text]), vec![vec![b'x'; LINE_MAX], vec![b'x'; 30]]);
     }
 
     #[test]
-    fn long_line_is_cut_into_full_lines() {
-        let mut text = [b'x'; 200];
-        text[150] = b'\n';
-        assert_eq!(next_piece(&text), piece(LINE_MAX, LINE_MAX));
-        assert_eq!(next_piece(&text[LINE_MAX..]), piece(31, 31));
+    fn an_error_is_returned() {
+        let mut buffer = LineBuffer::new();
+        let mut emit = |_: &[u8]| -> Result<(), u8> { Err(7) };
+        assert_eq!(buffer.push(b"ab", &mut emit), Ok(()));
+        assert_eq!(buffer.push(b"\n", &mut emit), Err(7));
+        assert_eq!(buffer.flush(&mut emit), Ok(()));
     }
 
     /// Générateur congruentiel : essai déterministe, sans dépendance.
@@ -111,39 +180,36 @@ mod tests {
         *seed >> 33
     }
 
-    /// Tout texte est couvert en entier ; chaque envoi tient dans une
-    /// ligne, n'est vide que pour un texte vide, ne contient un saut qu'à
-    /// sa fin ; un octet absorbé est un saut ; recoller les envois et les
-    /// sauts absorbés rend le texte.
+    /// Quel que soit le découpage des écritures : chaque ligne tient dans
+    /// le journal et n'a pas de saut ; les lignes, recollées par des sauts
+    /// (sauf après une ligne pleine), rendent le texte.
     #[test]
-    fn pieces_cover_any_text() {
-        let cases = if cfg!(miri) { 40 } else { 4000 };
+    fn any_split_gives_the_same_lines() {
+        let cases = if cfg!(miri) { 30 } else { 3000 };
         let mut seed = 7;
         for _ in 0..cases {
             let len = (next(&mut seed) % 400) as usize;
             let text: Vec<u8> = (0..len)
-                .map(|_| match next(&mut seed) % 8 {
-                    0 => b'\n',
-                    1 => 0xC3,
-                    _ => b'a',
+                .map(|_| {
+                    if next(&mut seed).is_multiple_of(6) {
+                        b'\n'
+                    } else {
+                        b'a'
+                    }
                 })
                 .collect();
+            let whole = lines(&[&text]);
+            let mut writes = Vec::new();
             let mut rest = &text[..];
-            let mut rebuilt = Vec::new();
             while !rest.is_empty() {
-                let p = next_piece(rest);
-                assert!((1..=LINE_MAX).contains(&p.send), "{p:?}");
-                assert!(p.consumed == p.send || p.consumed == p.send + 1);
-                let sent = &rest[..p.send];
-                assert!(!sent[..p.send - 1].contains(&b'\n'));
-                rebuilt.extend_from_slice(sent);
-                if p.consumed > p.send {
-                    assert_eq!(rest[p.send], b'\n');
-                    rebuilt.push(b'\n');
-                }
-                rest = &rest[p.consumed..];
+                let n = ((next(&mut seed) % 9) as usize + 1).min(rest.len());
+                writes.push(&rest[..n]);
+                rest = &rest[n..];
             }
-            assert_eq!(rebuilt, text);
+            assert_eq!(lines(&writes), whole);
+            for line in &whole {
+                assert!(line.len() <= LINE_MAX && !line.contains(&b'\n'));
+            }
         }
     }
 }

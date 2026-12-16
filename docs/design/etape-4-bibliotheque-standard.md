@@ -279,7 +279,7 @@ Les scénarios QEMU sont démarrés et jugés par `pyrite-banc`
 de Grès (règle « Grès d'abord ») ; seule la composition de l'image reste
 aux commandes de Basalte (`cargo xtask image`, `cargo xtask esp`).
 
-### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.3.0)
+### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.3.1)
 
 Tenu à jour à chaque version. « `Unsupported` » : l'appel rend
 `io::ErrorKind::Unsupported`, sans panique. « panique » : comportement
@@ -309,7 +309,9 @@ journal, puis `abort`, code `EXIT_PANIC`).
 | `std::backtrace` | non capturée | hors étape 4 |
 
 Pris en charge : `println!`, `eprintln!` (au journal du noyau, une ligne
-par appel, coupée à 120 octets, signée du nom du service ; perdue sans
+du journal par ligne écrite quel que soit le découpage des écritures
+— depuis 0.3.1 ; un reste sans saut part au `flush` ou à la fin du
+processus —, coupée à 120 octets, signée du nom du service ; perdue sans
 erreur si le processus n'a pas de capacité `log`), allocation (`Vec`,
 `String`, `Box`… sur un tas de 1 Gio d'adresses pris par tranches de
 2 Mio ; un refus du noyau mène à `handle_alloc_error`, donc à `abort`),
@@ -321,9 +323,10 @@ Les fichiers passent par `silex-rt-std` : `fs` (chemins, erreurs, client
 du protocole, essayés sur l'hôte et sous Miri contre un faux service au
 vrai codage du protocole, honnête, hostile ou mort) et `sys::files`
 (l'appel `call` sur la capacité `endpoint:`, droit `SEND`, données dans le
-tampon de messages du fil). `ardoise-proto` devient une dépendance de
-`std` par un correctif provisoire appliqué à une copie d'Ardoise
-(`toolchain/amont/ardoise-0001-rustc-dep-of-std.patch`, exigence A16).
+tampon de messages du fil). `ardoise-proto` est une dépendance de
+`std` par sa fonctionnalité `rustc-dep-of-std` (exigence A16, publiée par
+Ardoise 0.14.1 et épinglée depuis Pyrite 0.3.1 ; le correctif provisoire
+de 0.3.0 est retiré).
 
 ## 10. Cibles mesurables
 

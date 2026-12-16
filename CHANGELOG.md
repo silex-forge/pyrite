@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 — 2026-12-16 · « Une ligne est une ligne »
+
+- **Ardoise `819997f` (0.14.1) épinglée** (`ardoise.rev`) : elle publie la fonctionnalité `rustc-dep-of-std` sur `ardoise-proto` (exigence A16) ; le correctif provisoire `toolchain/amont/ardoise-0001-rustc-dep-of-std.patch` est retiré, `std` se construit sur la copie intacte. Ardoise et Pyrite épinglent désormais le même Basalte (`f033be2`).
+- **Défaut corrigé** : une ligne écrite en plusieurs morceaux (`eprintln!` n'est pas tamponné : `eprintln!("FAILED {why}")` fait trois écritures) donnait plusieurs lignes du journal (`std: FAILED ` puis le message, vu en 0.3.0). `silex-rt-std` garde désormais la ligne en cours de chaque flux (`line::LineBuffer`, sans allocation) et n'envoie au journal que des lignes finies ; un reste sans saut part au `flush` ou à la fin du processus (`exit`, `abort`), sans jamais attendre un verrou tenu. Correctif `toolchain/patches/0008-silex-journal-lignes-entieres.patch` (`stdout` et `stderr` passent leur flux et vident au `flush`). Essais de l'hôte et Miri : découpages quelconques donnent les mêmes lignes ; scénario `std-hello` : `std: bye from stderr`, écrite en trois morceaux, arrive en une ligne.
+- **Défaut corrigé** : `cargo doc` de `silex-rt-std` signalait deux liens cassés (`sys`, absent de l'hôte ; `line`, module et macro). Corrigés, et la porte construit désormais cette documentation pour l'hôte et pour la cible, avertissements refusés.
+- README, conception (É4, 9.2), exigences amont, `NOTICE` à jour.
+
 ## 0.3.0 — 2026-12-16 · « Lire un fichier »
 
 Jalon 4.2, en partie : la `std` de Silex lit les fichiers du service d'Ardoise.

@@ -43,7 +43,7 @@ case "$name" in
             "std: 1 + 2 + ... + 100 = 5050 (100 values on the heap)"
             "std: unsupported: fs thread args env"
             "std: time: sleep 1 ms, Instant, SystemTime, process::id"
-            "std: bye"
+            "std: bye from stderr"
             "init: all checks passed"
         )
         refused=()

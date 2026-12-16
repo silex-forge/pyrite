@@ -3,9 +3,8 @@
 #
 # - `std::fs` y prend `ardoise-proto`, le protocole de fichiers d'Ardoise
 #   (client sans allocation, sans appel au noyau), dépendance de `std` par
-#   le correctif provisoire toolchain/amont/ardoise-0001-rustc-dep-of-std.patch
-#   (exigence amont A16 : fonctionnalité `rustc-dep-of-std`), appliqué à
-#   cette copie seulement ; retiré dès qu'Ardoise la publie ;
+#   sa fonctionnalité `rustc-dep-of-std` (exigence amont A16, publiée par
+#   Ardoise 0.14.1) ;
 # - le scénario `std-fs` y construit `ardoised`, le service de fichiers
 #   (volume en mémoire), contre le Basalte et le Quartz qu'Ardoise épingle
 #   (`basalte.rev`, `quartz.rev` de la copie), clonés dans
@@ -17,7 +16,7 @@
 # modifié.
 #
 # Usage : scripts/ardoise.sh [--build]
-#   sans option : la copie et le correctif (rapide) ;
+#   sans option : la copie seulement (rapide) ;
 #   --build : en plus, `ardoised` pour x86_64-unknown-none (lourd : sous
 #   un plafond de mémoire sur une machine partagée).
 set -euo pipefail
@@ -58,13 +57,6 @@ checkout() {
 
 copy=target/ardoise
 checkout "$(source_of PYRITE_ARDOISE_SOURCE ardoise)" "$copy" ardoise.rev
-patch="$root/toolchain/amont/ardoise-0001-rustc-dep-of-std.patch"
-# Déjà posé (même révision, même correctif) : rien à toucher, pour que
-# `std` ne soit pas reconstruite.
-if ! git -C "$copy" apply --reverse --check "$patch" 2>/dev/null; then
-    git -C "$copy" checkout -q -- .
-    git -C "$copy" apply "$patch"
-fi
 
 [[ "${1:-}" == "--build" ]] || exit 0
 

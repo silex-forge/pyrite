@@ -12,7 +12,8 @@
 //! n'existent pas encore (exigence amont, jalon 3.1).
 
 use core::alloc::{GlobalAlloc, Layout};
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use core::time::Duration;
 
 use ardoise_proto::{DATA_MAX, LABEL, Link, Words};
@@ -22,7 +23,7 @@ use basalte_sys::start::{Cap, StartWord, start_block};
 use basalte_sys::{EXIT_PANIC, Error, LOG_LINE_MAX, message_info};
 
 use crate::fs::{Files, FsError};
-use crate::line::{LINE_MAX, next_piece};
+use crate::line::{LINE_MAX, LineBuffer};
 use crate::time::deadline;
 
 // La découpe des lignes suit la borne du noyau.
@@ -88,40 +89,139 @@ pub enum LogError {
     Kernel(Error),
 }
 
-/// Écrit `text` au journal du noyau, découpé en lignes ([`next_piece`]),
-/// et rend le nombre d'octets couverts (tout le texte, sauf erreur).
-///
-/// Capacité : `log` du bloc de départ (droit `WRITE`), appel `log_write`.
-/// Une ligne refusée pour le débit (`Busy`) est perdue et comptée par le
-/// noyau, qui le dit avant la ligne suivante : elle compte comme écrite,
-/// pour qu'un programme bavard ne meure pas de son journal.
-pub fn write_log(text: &[u8]) -> Result<usize, LogError> {
+/// Un flux de sortie de `std`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stream {
+    /// `stdout`.
+    Out,
+    /// `stderr`.
+    Err,
+}
+
+/// La ligne en cours d'un flux, sous un verrou à attente active : les
+/// écritures de `std` sont déjà sérialisées par ses propres verrous, celui-ci
+/// ne protège que la fin du processus qui vide les deux flux.
+struct PendingLine {
+    busy: AtomicBool,
+    line: UnsafeCell<LineBuffer>,
+}
+
+// SAFETY: `line` n'est touchée que sous `busy` (prise par `compare_exchange`
+// en `Acquire`, rendue en `Release`).
+unsafe impl Sync for PendingLine {}
+
+impl PendingLine {
+    const fn new() -> Self {
+        Self {
+            busy: AtomicBool::new(false),
+            line: UnsafeCell::new(LineBuffer::new()),
+        }
+    }
+
+    /// `work` sur la ligne, verrou pris ; `None` si `wait` est faux et que
+    /// le verrou est tenu (fin du processus : jamais bloquer).
+    fn with<R>(&self, wait: bool, work: impl FnOnce(&mut LineBuffer) -> R) -> Option<R> {
+        while self
+            .busy
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            if !wait {
+                return None;
+            }
+            basalte_sys::thread_yield();
+        }
+        // SAFETY: le verrou est à nous jusqu'au `store` ci-dessous ; `work`
+        // ne rappelle pas ce module.
+        let result = work(unsafe { &mut *self.line.get() });
+        self.busy.store(false, Ordering::Release);
+        Some(result)
+    }
+}
+
+static PENDING_OUT: PendingLine = PendingLine::new();
+static PENDING_ERR: PendingLine = PendingLine::new();
+
+fn pending(stream: Stream) -> &'static PendingLine {
+    match stream {
+        Stream::Out => &PENDING_OUT,
+        Stream::Err => &PENDING_ERR,
+    }
+}
+
+/// Envoie une ligne finie au journal. Capacité : `log` du bloc de départ
+/// (droit `WRITE`), appel `log_write`. Une ligne refusée pour le débit
+/// (`Busy`) est perdue et comptée par le noyau, qui le dit avant la ligne
+/// suivante : elle compte comme écrite, pour qu'un programme bavard ne
+/// meure pas de son journal. Une ligne vide part comme un seul saut, que
+/// le noyau retire.
+fn send_line(log: u64, line: &[u8]) -> Result<(), LogError> {
+    let line = if line.is_empty() {
+        b"\n".as_slice()
+    } else {
+        line
+    };
+    match basalte_sys::log_write(log, line) {
+        Ok(()) | Err(Error::Busy) => Ok(()),
+        Err(error) => Err(LogError::Kernel(error)),
+    }
+}
+
+/// Écrit `text` sur `stream` : les lignes finies vont au journal du noyau
+/// (une par appel `log_write`), un reste sans saut attend la suite
+/// ([`LineBuffer`]) ; rend le nombre d'octets couverts (tout le texte, sauf
+/// erreur). Capacité : celle de `send_line`.
+pub fn write_log(stream: Stream, text: &[u8]) -> Result<usize, LogError> {
     let log = LOG.load(Ordering::Relaxed);
     if log == 0 {
         return Err(LogError::NoLog);
     }
-    let mut rest = text;
-    while !rest.is_empty() {
-        let piece = next_piece(rest);
-        let line = rest.get(..piece.send).unwrap_or(rest);
-        match basalte_sys::log_write(log, line) {
-            Ok(()) | Err(Error::Busy) => {}
-            Err(error) => return Err(LogError::Kernel(error)),
-        }
-        rest = rest.get(piece.consumed..).unwrap_or(&[]);
+    let pushed = pending(stream).with(true, |line| {
+        line.push(text, &mut |piece: &[u8]| send_line(log, piece))
+    });
+    match pushed {
+        Some(Err(error)) => Err(error),
+        _ => Ok(text.len()),
     }
-    Ok(text.len())
 }
 
-/// Termine le processus avec `code` (les 32 bits de l'entier, tels quels).
+/// Envoie au journal le reste sans saut de `stream`. Capacité : celle de
+/// `send_line`.
+pub fn flush_log(stream: Stream) -> Result<(), LogError> {
+    flush(stream, true)
+}
+
+fn flush(stream: Stream, wait: bool) -> Result<(), LogError> {
+    let log = LOG.load(Ordering::Relaxed);
+    if log == 0 {
+        return Err(LogError::NoLog);
+    }
+    pending(stream)
+        .with(wait, |line| {
+            line.flush(&mut |piece: &[u8]| send_line(log, piece))
+        })
+        .unwrap_or(Ok(()))
+}
+
+/// Fin du processus : les restes des deux flux, sans attendre un verrou
+/// tenu (un reste alors perdu plutôt qu'un processus qui ne finit pas).
+fn flush_all() {
+    let _ = flush(Stream::Out, false);
+    let _ = flush(Stream::Err, false);
+}
+
+/// Termine le processus avec `code` (les 32 bits de l'entier, tels quels),
+/// après avoir vidé les restes de `stdout` et `stderr` au journal.
 /// Capacité : aucune (`process_exit` vise le processus appelant).
 pub fn exit(code: i32) -> ! {
+    flush_all();
     basalte_sys::process_exit(u64::from(code.cast_unsigned()))
 }
 
 /// Fin anormale (`abort`, panique en `panic = abort`) : code
 /// `EXIT_PANIC`, que le noyau et `init` reconnaissent. Capacité : aucune.
 pub fn abort() -> ! {
+    flush_all();
     basalte_sys::process_exit(EXIT_PANIC)
 }
 

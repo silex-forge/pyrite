@@ -7,7 +7,8 @@
 #    l'emploie) ;
 # 4. clippy de `silex-rt-std` pour la cible (son module `sys`, qui parle au
 #    noyau, ne se compile que là) ;
-# 5. essai de la spécification de la cible (scripts/cible.sh) ;
+# 5. documentation de `silex-rt-std` sans lien cassé (hôte et cible), et
+#    essai de la spécification de la cible (scripts/cible.sh) ;
 # 6. `std` et exemples construits pour la cible ; les exécutables sont
 #    statiques, indépendants de la position, sans symbole indéfini (ni
 #    `libc` ni C), sans `PT_TLS` ni `PT_INTERP` (règles du chargeur de
@@ -50,6 +51,13 @@ RUSTC_BOOTSTRAP=1 CARGO_TARGET_DIR="$root/target/clippy-silex" \
     cargo clippy -p silex-rt-std --no-deps --locked \
     --target toolchain/x86_64-unknown-silex.json \
     -Zbuild-std=core,alloc -Zjson-target-spec -- -D warnings
+
+step "documentation de silex-rt-std (hôte et cible), avertissements refusés"
+RUSTDOCFLAGS="-D warnings" cargo doc -p silex-rt-std --no-deps --locked -q
+RUSTDOCFLAGS="-D warnings" RUSTC_BOOTSTRAP=1 CARGO_TARGET_DIR="$root/target/clippy-silex" \
+    cargo doc -p silex-rt-std --no-deps --locked -q \
+    --target toolchain/x86_64-unknown-silex.json \
+    -Zbuild-std=core,alloc -Zjson-target-spec
 
 step "cible"
 scripts/cible.sh

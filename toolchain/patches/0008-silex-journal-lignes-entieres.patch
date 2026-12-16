@@ -1,0 +1,76 @@
+diff --git a/std/src/sys/stdio/silex.rs b/std/src/sys/stdio/silex.rs
+index d810b2f..38e18f7 100644
+--- a/std/src/sys/stdio/silex.rs
++++ b/std/src/sys/stdio/silex.rs
+@@ -1,6 +1,8 @@
+ //! Silex : `stdout` et `stderr` vont au journal du noyau par la capacité
+-//! `log` du processus (`silex_rt_std::sys::write_log`), une ligne par
+-//! appel ; `stdin` est vide.
++//! `log` du processus (`silex_rt_std::sys::write_log`), une ligne du
++//! journal par ligne écrite, quel que soit le découpage des écritures (un
++//! reste sans saut attend la suite, `flush` ou la fin du processus) ;
++//! `stdin` est vide.
+ //!
+ //! Sans capacité `log`, la sortie est perdue sans erreur, comme une sortie
+ //! fermée ailleurs : un programme ne meurt pas de ne pas être lu. Une ligne
+@@ -28,14 +30,26 @@ impl io::Read for Stdin {
+     }
+ }
+ 
++use silex_rt_std::sys::{LogError, Stream};
++
++fn refused() -> io::Error {
++    io::const_error!(io::ErrorKind::Other, "the kernel log refused a line")
++}
++
+ /// Écrit au journal ; rend le nombre d'octets couverts.
+-fn write_log(buf: &[u8]) -> io::Result<usize> {
+-    match silex_rt_std::sys::write_log(buf) {
++fn write_log(stream: Stream, buf: &[u8]) -> io::Result<usize> {
++    match silex_rt_std::sys::write_log(stream, buf) {
+         Ok(written) => Ok(written),
+-        Err(silex_rt_std::sys::LogError::NoLog) => Ok(buf.len()),
+-        Err(silex_rt_std::sys::LogError::Kernel(_)) => {
+-            Err(io::const_error!(io::ErrorKind::Other, "the kernel log refused a line"))
+-        }
++        Err(LogError::NoLog) => Ok(buf.len()),
++        Err(LogError::Kernel(_)) => Err(refused()),
++    }
++}
++
++/// Vide le reste sans saut de `stream`.
++fn flush_log(stream: Stream) -> io::Result<()> {
++    match silex_rt_std::sys::flush_log(stream) {
++        Ok(()) | Err(LogError::NoLog) => Ok(()),
++        Err(LogError::Kernel(_)) => Err(refused()),
+     }
+ }
+ 
+@@ -47,11 +61,11 @@ impl Stdout {
+ 
+ impl io::Write for Stdout {
+     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+-        write_log(buf)
++        write_log(Stream::Out, buf)
+     }
+ 
+     fn flush(&mut self) -> io::Result<()> {
+-        Ok(())
++        flush_log(Stream::Out)
+     }
+ }
+ 
+@@ -63,11 +77,11 @@ impl Stderr {
+ 
+ impl io::Write for Stderr {
+     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+-        write_log(buf)
++        write_log(Stream::Err, buf)
+     }
+ 
+     fn flush(&mut self) -> io::Result<()> {
+-        Ok(())
++        flush_log(Stream::Err)
+     }
+ }
+ 

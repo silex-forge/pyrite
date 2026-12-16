@@ -5,7 +5,8 @@
 //! `std: hello from std`, puis `std: 1 + 2 + ... + 100 = 5050 (100 values
 //! on the heap)`, puis `std: unsupported: fs thread args env`, puis
 //! `std: time: sleep 1 ms, Instant, SystemTime, process::id`, puis
-//! `std: bye` (sur `stderr`).
+//! `std: bye from stderr` (sur `stderr`, en trois écritures : une seule
+//! ligne du journal).
 //!
 //! Ce que la `std` minimale ne prend pas encore en charge rend une erreur
 //! `Unsupported` (ou une liste vide), sans panique : le programme le
@@ -57,6 +58,8 @@ fn main() -> ExitCode {
     }
     println!("time: sleep 1 ms, Instant, SystemTime, process::id");
 
-    eprintln!("bye");
+    // Une ligne écrite en plusieurs morceaux (`eprintln!` n'est pas
+    // tamponné) reste une ligne du journal.
+    eprintln!("bye from {}", "stderr");
     ExitCode::SUCCESS
 }

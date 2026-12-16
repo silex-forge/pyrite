@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.3.0 — `std` qui lit des fichiers.** Un programme Rust
+**État : 0.3.1 — `std` qui lit des fichiers.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`) se construit sur l'hôte pour Silex et
 tourne sous QEMU dans une image de Basalte, avec et sans KVM. Cette `std`
