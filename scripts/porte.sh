@@ -12,7 +12,7 @@
 #    statiques, indépendants de la position, sans symbole indéfini (ni
 #    `libc` ni C), sans `PT_TLS` ni `PT_INTERP` (règles du chargeur de
 #    Basalte) ;
-# 7. scénarios QEMU `std-hello` et `std-panique`, avec KVM (s'il est là)
+# 7. scénarios QEMU `std-hello`, `std-panique` et `std-fs`, avec KVM (s'il est là)
 #    et sans KVM, jugés par `pyrite-banc` sur le banc commun `gres-banc` ;
 # 8. dossiers de construction sous 10 Gio.
 #
@@ -31,8 +31,10 @@ for example in exemples/*/; do
     cargo fmt --manifest-path "$example/Cargo.toml" --check
 done
 
-# `silex-rt-std` prend `basalte-sys` dans la copie épinglée de Basalte.
+# `silex-rt-std` prend `basalte-sys` dans la copie épinglée de Basalte et
+# `ardoise-proto` dans celle d'Ardoise.
 scripts/basalte.sh
+scripts/ardoise.sh
 
 step "clippy (hôte)"
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -56,7 +58,7 @@ step "std et exemples pour la cible"
 for example in exemples/*/; do
     scripts/std.sh "$example"
 done
-for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique}; do
+for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique,fs}; do
     header="$(readelf -hW "$elf")"
     segments="$(readelf -lW "$elf")"
     undefined="$(readelf -sW "$elf" | awk '$7 == "UND" && $8 != ""')"
@@ -80,7 +82,7 @@ for elf in target/exemples/x86_64-unknown-silex/release/std-{hello,panique}; do
     echo "$elf : $(stat -c %s "$elf") octets, conforme"
 done
 
-for scenario in std-hello std-panique; do
+for scenario in std-hello std-panique std-fs; do
     step "scénario $scenario"
     scripts/scenario.sh "$scenario"
     scripts/scenario.sh "$scenario" --sans-kvm

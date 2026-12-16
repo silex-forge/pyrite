@@ -25,8 +25,10 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 program_dir="${1:-exemples/hello}"
 
-# `std` prend `basalte-sys` dans la copie épinglée de Basalte.
+# `std` prend `basalte-sys` dans la copie épinglée de Basalte et
+# `ardoise-proto` dans celle d'Ardoise.
 scripts/basalte.sh
+scripts/ardoise.sh
 
 sysroot="$(rustc --print sysroot)"
 source="$sysroot/lib/rustlib/src/rust/library"

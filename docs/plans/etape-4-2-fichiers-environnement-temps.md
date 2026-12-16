@@ -2,6 +2,19 @@
 
 Plan du jalon 4.2 · Règles communes : [etape-4-0-regles-communes.md](etape-4-0-regles-communes.md)
 
+**Livré en 0.3.0 (2026-12-16), en partie** : `Instant`, `SystemTime`,
+`sleep` (0.2.1) ; `std::fs` **en lecture seule** (ouvrir, lire, se
+déplacer, métadonnées, lister, `exists`, `canonicalize`) sur le service de
+fichiers d'Ardoise (`ardoised`, protocole `SFS1`), le sous-arbre donné par
+le service tenant lieu d'espace de noms (pas de `silex-spawn` ni de bloc
+de démarrage de Silex) ; `..` borné à ce sous-arbre ; scénario `std-fs`
+(lire un fichier connu, lister, métadonnées, refus, `sleep(10 ms)` mesuré)
+avec et sans KVM. **Pas encore** : écriture (`create`, `write`, `rename`,
+`remove`…, `Unsupported`), arguments et environnement (vides),
+`set_current_dir`, vérification hors ligne par `xtask disk ls`, mesures
+de 1 Mio, `Instant` entre fils (pas de fils avant 4.3), `read_dir` de
+70 000 entrées.
+
 **Prouve** : `std::fs` et `std::env` fonctionnent dans l'espace de noms du
 processus, sans racine globale ni fuite par `..`.
 

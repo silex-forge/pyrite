@@ -15,10 +15,13 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use core::time::Duration;
 
+use ardoise_proto::{DATA_MAX, LABEL, Link, Words};
+use basalte_abi::BUFFER_DATA;
 use basalte_sys::heap::{ProcessHeap, heap_words};
-use basalte_sys::start::{Cap, start_block};
-use basalte_sys::{EXIT_PANIC, Error, LOG_LINE_MAX};
+use basalte_sys::start::{Cap, StartWord, start_block};
+use basalte_sys::{EXIT_PANIC, Error, LOG_LINE_MAX, message_info};
 
+use crate::fs::{Files, FsError};
 use crate::line::{LINE_MAX, next_piece};
 use crate::time::deadline;
 
@@ -28,6 +31,14 @@ const _: () = assert!(LINE_MAX as u64 == LOG_LINE_MAX);
 /// Poignée de la capacité `log` du processus ; 0 tant qu'il n'en a pas
 /// (les poignées d'un service commencent à 2).
 static LOG: AtomicU64 = AtomicU64::new(0);
+
+/// Poignée d'appel vers le service de fichiers (la première capacité
+/// `endpoint:` du manifeste) ; 0 sans elle.
+static FS_ENDPOINT: AtomicU64 = AtomicU64::new(0);
+
+/// Adresse de la page du tampon de messages du fil initial (mot de
+/// départ) ; 0 sans elle.
+static MESSAGES: AtomicU64 = AtomicU64::new(0);
 
 /// Borne du tas de `std` : 1 Gio d'adresses, pris par tranches de 2 Mio à
 /// la demande. Provisoire : la conception (É4, 4) vise 64 Gio d'adresses
@@ -39,10 +50,12 @@ pub const HEAP_BYTES: usize = 1 << 30;
 /// Basalte.
 static HEAP: ProcessHeap<{ heap_words(HEAP_BYTES) }> = ProcessHeap::new();
 
-/// Lit le bloc de départ et retient la capacité `log`, s'il y en a une.
-/// Aucun appel au noyau : le bloc est une page projetée par `init`. Un
-/// bloc illisible laisse le processus sans journal (sa sortie est perdue),
-/// jamais en panique.
+/// Lit le bloc de départ et retient la capacité `log` et la première
+/// capacité `endpoint:` (le service de fichiers), s'il y en a, et la page
+/// du tampon de messages du fil initial. Aucun appel au noyau : le bloc
+/// est une page projetée par `init`. Un bloc illisible laisse le
+/// processus sans journal (sa sortie est perdue) et sans fichiers, jamais
+/// en panique.
 ///
 /// # Safety
 ///
@@ -51,10 +64,18 @@ static HEAP: ProcessHeap<{ heap_words(HEAP_BYTES) }> = ProcessHeap::new();
 pub unsafe fn start(word: u64) {
     // SAFETY: par le contrat de la fonction, `init` a projeté le bloc de
     // départ en lecture seule à l'adresse que `word` désigne.
-    if let Ok(block) = unsafe { start_block(word) }
-        && let Some(log) = block.handle(Cap::Log)
-    {
+    let Ok(block) = (unsafe { start_block(word) }) else {
+        return;
+    };
+    if let Some(log) = block.handle(Cap::Log) {
         LOG.store(u64::from(log), Ordering::Relaxed);
+    }
+    let files = block
+        .find(|cap| matches!(cap, Cap::Endpoint(_)))
+        .and_then(|grant| grant.handle);
+    if let Some(endpoint) = files {
+        FS_ENDPOINT.store(u64::from(endpoint), Ordering::Relaxed);
+        MESSAGES.store(StartWord::decode(word).messages, Ordering::Relaxed);
     }
 }
 
@@ -193,4 +214,81 @@ pub unsafe fn alloc(layout: Layout) -> *mut u8 {
 pub unsafe fn dealloc(block: *mut u8, layout: Layout) {
     // SAFETY: contrat de `GlobalAlloc::dealloc`, transmis tel quel.
     unsafe { HEAP.dealloc(block, layout) }
+}
+
+/// Taille d'une page.
+const PAGE: u64 = 4096;
+
+/// L'appel au service de fichiers, par le noyau : `call` sur la poignée
+/// d'appel du manifeste, étiquette `SFS1`, données dans le tampon de
+/// messages du fil initial (réalisation de `ardoise-rt`, recopiée au-dessus
+/// de ce `basalte-sys` comme Ardoise le prévoit pour les autres dépôts).
+///
+/// Un seul fil en 0.3.0 : le tampon n'est jamais partagé. Avec les fils
+/// (jalon 4.3), chacun prendra le sien.
+#[derive(Clone, Copy, Debug)]
+pub struct KernelLink {
+    endpoint: u64,
+    messages: u64,
+}
+
+impl KernelLink {
+    /// Adresse de l'octet `offset` des données du tampon, s'il est dans la
+    /// page.
+    fn data(&self, offset: usize) -> Option<*mut u8> {
+        let offset = BUFFER_DATA.checked_add(u64::try_from(offset).ok()?)?;
+        if offset >= PAGE {
+            return None;
+        }
+        let address = usize::try_from(self.messages.checked_add(offset)?).ok()?;
+        Some(core::ptr::with_exposed_provenance_mut(address))
+    }
+}
+
+impl Link for KernelLink {
+    type Error = Error;
+
+    /// Capacité : la poignée d'appel `endpoint:` du manifeste (droit
+    /// `SEND`), appel `call` ; le tampon de messages du fil.
+    fn call(
+        &mut self,
+        words: Words,
+        data: &[u8],
+        reply: &mut [u8; DATA_MAX],
+    ) -> Result<(Words, usize), Error> {
+        let data = data.get(..data.len().min(DATA_MAX)).unwrap_or(&[]);
+        for (offset, byte) in data.iter().enumerate() {
+            let address = self.data(offset).ok_or(Error::InvalidArgument)?;
+            // SAFETY: l'octet est dans la page du tampon de messages du
+            // fil, projetée en lecture et écriture par `init` pour la vie
+            // du processus (mot de départ) ; le noyau ne la lit que
+            // pendant un appel de ce fil, qui est le seul.
+            unsafe { address.write_volatile(*byte) };
+        }
+        let len = u64::try_from(data.len()).unwrap_or(0);
+        let answer = basalte_sys::call(self.endpoint, message_info(len, 0, LABEL, false), words)?;
+        let got = usize::try_from(answer.info & 0x1FF).map_or(DATA_MAX, |n| n.min(DATA_MAX));
+        for (offset, byte) in reply.iter_mut().take(got).enumerate() {
+            let address = self.data(offset).ok_or(Error::InvalidArgument)?;
+            // SAFETY: comme l'écriture ci-dessus ; le noyau a fini d'y
+            // écrire la réponse avant le retour de `call`.
+            *byte = unsafe { address.read_volatile() };
+        }
+        Ok((answer.words, got))
+    }
+}
+
+/// Les fichiers du processus, sur le service que le manifeste lui donne.
+///
+/// # Errors
+///
+/// [`FsError::NoService`] si le manifeste ne lui donne aucune capacité
+/// `endpoint:` (ou pas de tampon de messages).
+pub fn files() -> Result<Files<KernelLink>, FsError> {
+    let endpoint = FS_ENDPOINT.load(Ordering::Relaxed);
+    let messages = MESSAGES.load(Ordering::Relaxed);
+    if endpoint == 0 || messages == 0 {
+        return Err(FsError::NoService);
+    }
+    Ok(Files::new(KernelLink { endpoint, messages }))
 }

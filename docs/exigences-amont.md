@@ -15,7 +15,7 @@ Classement : **bloquant** (le jalon aval ne peut pas être prouvé sans),
 **à préciser** (une phrase de conception suffit). Le « jalon où
 l'ajouter » est le plus tôt possible sans défaire un jalon livré.
 
-## État au 2026-12-16 (Pyrite 0.2.1, Basalte `f033be2`, v0.11.0)
+## État au 2026-12-16 (Pyrite 0.3.0, Basalte `f033be2`, v0.11.0, Ardoise `3b2e652`, v0.13.0)
 
 Le dépôt Silex a été découpé : le noyau, ses crates de `rt`
 (`basalte-abi`, `basalte-sys`…) et le chargeur d'exécutables
@@ -27,9 +27,18 @@ dépôt.
 | A3 | **fourni** par Basalte 0.11.0 (`f033be2`) : `PT_TLS` accepté par `basalte-elf::pie`, bloc du fil initial posé par `init` (variante II, `fs:0` lui-même, `fs:8`/`fs:16` = `.eh_frame_hdr`) ; pas encore employé par la `std` | Basalte | `std` sans `#[thread_local]` (variante d'un seul fil) jusqu'au jalon 4.3 ; `std-tls` reporté |
 | A8 | **fourni** par Basalte 0.11.0 (`f033be2`) : fonctionnalité `rustc-dep-of-std` sur `basalte-abi`, `-arch`, `-heap`, `-manifest`, `-sys`, sans `_start` ni gestionnaire de panique sous elle ; épinglé depuis Pyrite 0.2.1 | Basalte | aucun : le correctif provisoire de Pyrite est retiré |
 | Bloc de démarrage | **en partie** : le bloc de départ d'un service (`basalte-manifest::start`) donne ses capacités et leurs poignées ; manquent arguments, environnement, espace de noms, graine, numéro du processus (jalon 3.1 de Silex, `silex-spawn`) | Basalte, Silex | un programme `std` est un service lancé par `init` ; `args()` et `vars()` vides ; `process::id()` rend 0 |
+| A16 | **manque** : `ardoise-proto` (le client du protocole de fichiers `SFS1`, sans allocation ni appel au noyau) n'a pas de fonctionnalité `rustc-dep-of-std` ; `std::fs` en dépend depuis Pyrite 0.3.0 | Ardoise | correctif `toolchain/amont/ardoise-0001-rustc-dep-of-std.patch`, appliqué à une copie (`target/ardoise`, `scripts/ardoise.sh`) ; à retirer dès qu'Ardoise le publie |
+| A17 | **à préciser** : désigner le service de fichiers d'un client. `std` prend la **première** capacité `endpoint:` de son bloc de départ ; un programme qui appelle aussi un autre service doit la déclarer en premier. À remplacer par l'espace de noms du bloc de démarrage de Silex (A4) | Basalte, Silex | convention écrite dans la conception (É4, 9.2) |
 
 Demandes précises (A3 et A8 satisfaites par Basalte 0.11.0, gardées pour
 mémoire) :
+
+- **A16 (Ardoise)** : fonctionnalité `rustc-dep-of-std` sur
+  `ardoise-proto` (`core = { package = "rustc-std-workspace-core",
+  optional = true }`), vérifiée par la porte d'Ardoise (construction
+  comme dépendance de `std`, à la manière de `cargo xtask std-dep` de
+  Basalte). Le correctif provisoire de Pyrite en est une mise en œuvre
+  complète (neuf lignes de `Cargo.toml`, aucun code).
 
 - **A3 (Basalte)** : accepter `PT_TLS` dans `basalte-elf::pie` (taille,
   alignement ≤ 4 Kio, `.tdata` dans un segment chargé, `p_memsz ≥

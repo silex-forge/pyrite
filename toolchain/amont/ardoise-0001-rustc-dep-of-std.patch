@@ -1,0 +1,17 @@
+diff --git a/crates/ardoise-proto/Cargo.toml b/crates/ardoise-proto/Cargo.toml
+--- a/crates/ardoise-proto/Cargo.toml
++++ b/crates/ardoise-proto/Cargo.toml
+@@ -8,4 +8,13 @@ rust-version.workspace = true
+ publish.workspace = true
+ 
++# Dépendance de `std` (Pyrite, `std::fs` de Silex) : `core` vient de
++# l'espace de travail de `library/`. Correctif provisoire de Pyrite,
++# appliqué à une copie d'Ardoise seulement (exigence amont A16).
++[features]
++rustc-dep-of-std = ["dep:core"]
++
++[dependencies]
++core = { version = "1.0.0", optional = true, package = "rustc-std-workspace-core" }
++
+ [lints]
+ workspace = true

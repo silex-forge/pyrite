@@ -4,12 +4,17 @@
 # de Basalte (manifeste essais/<scénario>.silex) et démarré sous QEMU, avec
 # KVM s'il est là, sinon (ou avec --sans-kvm) en émulation pure.
 #
-# - `std-hello` (exemples/hello) : ses quatre lignes au journal du noyau,
+# - `std-hello` (exemples/hello) : ses cinq lignes au journal du noyau,
 #   signées `std:`, puis `init: all checks passed` (fin avec 0) ; QEMU
 #   sort avec 33 (arrêt réussi par le port de test de Basalte).
 # - `std-panique` (exemples/panique) : la ligne d'avant la panique, le
 #   message de panique, puis `init: check std failed` (fin par `abort`) ;
 #   jamais la ligne d'après ; QEMU sort avec 35 (arrêt en échec).
+# - `std-fs` (exemples/fichiers) : avec `ardoised`, le service de fichiers
+#   d'Ardoise (scripts/ardoise.sh), le programme lit un fichier connu,
+#   liste un dossier, lit des métadonnées, se voit refuser l'écriture et
+#   la sortie de son sous-arbre, et mesure un `sleep` de 10 ms ; QEMU sort
+#   avec 33.
 #
 # L'image et la partition de démarrage sont faites par les commandes de
 # Basalte (`cargo xtask image`, `cargo xtask esp`) dans la copie épinglée
@@ -18,14 +23,15 @@
 # La machine est démarrée et le journal jugé par `pyrite-banc`
 # (crates/pyrite-banc), sur le banc QEMU commun `gres-banc` de Grès.
 #
-# Usage : scripts/scenario.sh <std-hello|std-panique> [--sans-kvm]
+# Usage : scripts/scenario.sh <std-hello|std-panique|std-fs> [--sans-kvm]
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
 # mémoire.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
 
-name="${1:?usage : scripts/scenario.sh <std-hello|std-panique> [--sans-kvm]}"
+name="${1:?usage : scripts/scenario.sh <std-hello|std-panique|std-fs> [--sans-kvm]}"
+services=()
 kvm=1
 [[ "${2:-}" == "--sans-kvm" ]] && kvm=0
 
@@ -54,6 +60,26 @@ case "$name" in
         refused=("std: after the panic")
         exit_expected=35
         ;;
+    std-fs)
+        program=exemples/fichiers
+        expected=(
+            "fs: serving home"
+            "std: read /Bienvenue.txt: first line: Bienvenue dans Silex."
+            "std: list /: Bienvenue.txt Documents/ Images/"
+            "std: metadata /Documents/Ardoise.txt: file, modified known"
+            "std: seek and read: range"
+            "std: refused: write unsupported, escape not found, absent not found, not a directory"
+            "std: canonicalize: /Bienvenue.txt"
+            "std: args and env: empty"
+            "std: sleep 10 ms: at least 10 ms, under 1 s"
+            "std: sleep 10 ms: measured "
+            "std: bye"
+            "init: all checks passed"
+        )
+        refused=("std: FAILED")
+        services=(ardoised)
+        exit_expected=33
+        ;;
     *)
         echo "scénario inconnu : $name" >&2
         exit 1
@@ -62,15 +88,21 @@ esac
 
 scripts/std.sh "$program"
 scripts/basalte.sh --build
+images=(--program "$name=$root/target/exemples/x86_64-unknown-silex/release/$name")
+if ((${#services[@]})); then
+    scripts/ardoise.sh --build
+    for service in "${services[@]}"; do
+        images+=(--program "$service=$root/target/ardoise-services/x86_64-unknown-none/release/$service")
+    done
+fi
 
-elf="$root/target/exemples/x86_64-unknown-silex/release/$name"
 work="$root/target/essai/$name"
 rm -rf "$work"
 mkdir -p "$work/esp"
 (
     cd target/basalte
     cargo xtask image --manifest "$root/essais/$name.silex" \
-        --program "$name=$elf" --out "$work/boot.img"
+        "${images[@]}" --out "$work/boot.img"
     cargo xtask esp --loader target/run/esp/EFI/BOOT/BOOTX64.EFI \
         --image "$work/boot.img" --out "$work/esp"
 )

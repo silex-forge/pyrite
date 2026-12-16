@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 — 2026-12-16 · « Lire un fichier »
+
+Jalon 4.2, en partie : la `std` de Silex lit les fichiers du service d'Ardoise.
+
+- **`std::fs` en lecture seule** (correctif `toolchain/patches/0007-silex-fichiers-lecture-seule.patch`, `sys/fs/silex.rs`) sur le service de fichiers que le manifeste donne au processus (sa première capacité `endpoint:`), protocole `SFS1` d'Ardoise : `File::open` en lecture, `read`, `read_exact`, `seek`, `metadata` (genre, taille, `modified`), `read_dir`, `exists`, `canonicalize`. La racine `/` et le dossier courant sont le sous-arbre que le service donne ; `..` au-delà → `NotFound`, sans qu'aucune demande ne parte. Toute écriture (`create`, `write`, `rename`, `remove`, `create_dir`, `copy`, droits, dates, liens) rend `Unsupported` ; sans service, tout rend `Unsupported`. Chaque refus du service devient l'`ErrorKind` de même sens ; une réponse hors protocole `InvalidData`, un service mort une erreur : jamais de panique.
+- `silex-rt-std` : module `fs` (chemins de `std` vers le sous-arbre, erreurs, client du protocole sur `ardoise-proto`), essayé sur l'hôte et sous Miri contre un faux service au vrai codage du protocole — honnête, qui ne fait pas avancer une liste, qui rend plus qu'on ne demande, mort ; `sys::files` et `KernelLink` : l'appel `call` sur la capacité `endpoint:` (droit `SEND`), données dans le tampon de messages du fil initial.
+- **Ardoise `3b2e652` (0.13.0) épinglée** (`ardoise.rev`, `scripts/ardoise.sh`) : `std` y prend `ardoise-proto`, et le scénario y construit `ardoised` contre le Basalte et le Quartz qu'Ardoise épingle. `ardoise-proto` n'a pas de fonctionnalité `rustc-dep-of-std` : correctif provisoire `toolchain/amont/ardoise-0001-rustc-dep-of-std.patch`, appliqué à la copie seulement ; demande amont A16.
+- Arguments et environnement : vides, proprement — le bloc de départ d'un service ne les porte pas (bloc de démarrage de Silex, jalon 3.1).
+- **Scénario `std-fs`** (`exemples/fichiers`, `essais/std-fs.silex`) : `ardoised` et un programme `std` qui lit `/Bienvenue.txt` par `std::fs::read_to_string`, liste `/` (`Bienvenue.txt Documents/ Images/`), lit des métadonnées, se déplace et lit, se voit refuser l'écriture, la sortie du sous-arbre, un fichier absent et la liste d'un fichier, canonise un chemin, et mesure un `sleep(10 ms)` (au moins 10 ms, moins d'une seconde ; 16,2 ms mesurées sous KVM, 23,8 ms sans). Rouge sans le correctif 0007 (`read_to_string: … (Unsupported)` au journal), vert avec ; avec et sans KVM.
+- `std-hello` passe de 149 à 181 Kio (le code des fichiers, appelé par son essai `Unsupported`), `std-fs` 203 Kio, sous la cible de 400 Kio.
+- Exigences amont : A16 (Ardoise, `rustc-dep-of-std` sur `ardoise-proto`) et A17 (désigner le service de fichiers d'un client, à préciser) ajoutées.
+- README, conception (É4, 9.2 et jalons), plan 4.2, exigences amont, `NOTICE` à jour.
+
 ## 0.2.1 — 2026-12-16 · « L'heure sans panique »
 
 Basalte 0.11.0 épinglé, le banc commun de Grès, et la `std` qui ne panique plus sur le temps.

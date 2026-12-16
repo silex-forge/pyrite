@@ -279,7 +279,7 @@ Les scénarios QEMU sont démarrés et jugés par `pyrite-banc`
 de Grès (règle « Grès d'abord ») ; seule la composition de l'image reste
 aux commandes de Basalte (`cargo xtask image`, `cargo xtask esp`).
 
-### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.2.1)
+### 9.2 Ce que la `std` ne prend pas en charge (à jour en 0.3.0)
 
 Tenu à jour à chaque version. « `Unsupported` » : l'appel rend
 `io::ErrorKind::Unsupported`, sans panique. « panique » : comportement
@@ -288,10 +288,12 @@ journal, puis `abort`, code `EXIT_PANIC`).
 
 | API | Comportement | Jalon prévu |
 |---|---|---|
-| `std::fs` (tout) | `Unsupported` | 4.2 |
-| `std::env::args` | vide (pas de bloc de démarrage de Silex, jalon 3.1) | 4.1 (tâche 6) après 3.1 |
-| `std::env::vars`, `var` | vides ; `set_var`, `remove_var` → `Unsupported` | 4.2 |
-| `std::env::current_dir`, `home_dir`, `temp_dir` | `Unsupported` ou `None` | 4.2 |
+| `std::fs` en lecture | **pris en charge** depuis 0.3.0, sur le service de fichiers d'Ardoise que le manifeste donne au processus (première capacité `endpoint:`, protocole `SFS1`) : `File::open` en lecture, `read`, `seek`, `metadata` (genre, taille, `modified` à l'horloge du service), `read_dir`, `exists`, `canonicalize` ; la racine `/` et le dossier courant sont le sous-arbre donné par le service, `..` au-delà → `NotFound` ; 16 objets ouverts à la fois au plus (borne du service) ; sans service : `Unsupported` | — |
+| `std::fs` en écriture : `File::create`, `OpenOptions` avec `write`/`append`/`create`/`truncate`, `write`, `set_len`, `create_dir`, `remove_*`, `rename`, `copy`, droits, dates | `Unsupported` (la `std` ne fait que lire) | 4.2 suite (le service l'accorde ; renommage qui remplace : A5) |
+| `std::fs` : `read_link`, `symlink`, `hard_link`, `accessed`, `created`, verrous, `File::try_clone` | `Unsupported` | non prévu |
+| `std::env::args` | vide (le bloc de démarrage de Silex qui les porterait n'existe pas : jalon 3.1 de Silex) | quand le bloc de démarrage les portera |
+| `std::env::vars`, `var` | vides ; `set_var`, `remove_var` → `Unsupported` (même raison) | idem |
+| `std::env::current_dir`, `home_dir`, `temp_dir` | `Unsupported` ou `None` ; le dossier courant de `std::fs` est la racine `/` | idem |
 | `std::time::Instant::now` | **pris en charge** depuis 0.2.1 : horloge monotone du noyau (`clock_now`, aucune capacité), jamais en recul | — |
 | `std::time::SystemTime::now` | **pris en charge** depuis 0.2.1 : heure UTC du noyau ; `UNIX_EPOCH` si le chargeur ne l'a pas transmise (jamais de panique) | — |
 | `std::thread::spawn`, `Builder::spawn` | `Unsupported` (`spawn` panique, `Builder::spawn` rend l'erreur) | 4.3 (exige A3) |
@@ -313,7 +315,15 @@ erreur si le processus n'a pas de capacité `log`), allocation (`Vec`,
 2 Mio ; un refus du noyau mène à `handle_alloc_error`, donc à `abort`),
 `process::exit`, `abort`, retour de `main` (code de sortie), panique
 (message au journal, puis `abort`), `Instant`, `SystemTime`, `sleep`
-(depuis 0.2.1).
+(depuis 0.2.1), lecture de fichiers (depuis 0.3.0).
+
+Les fichiers passent par `silex-rt-std` : `fs` (chemins, erreurs, client
+du protocole, essayés sur l'hôte et sous Miri contre un faux service au
+vrai codage du protocole, honnête, hostile ou mort) et `sys::files`
+(l'appel `call` sur la capacité `endpoint:`, droit `SEND`, données dans le
+tampon de messages du fil). `ardoise-proto` devient une dépendance de
+`std` par un correctif provisoire appliqué à une copie d'Ardoise
+(`toolchain/amont/ardoise-0001-rustc-dep-of-std.patch`, exigence A16).
 
 ## 10. Cibles mesurables
 
@@ -336,7 +346,7 @@ communes : [`etape-4-0-regles-communes.md`](../plans/etape-4-0-regles-communes.m
 | Jalon | Version | Contenu | Preuve (scénario QEMU automatique) |
 |---|---|---|---|
 | [4.1](../plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | Série de correctifs, cible, construction ~~B~~ par la voie légère (9.1) ; `std` minimale (allocation, `stdout`, `exit`, `abort`, `panic = abort` provisoire) ; fils et `thread_local!` natif reportés (A3) | scénario `std-hello` : `std: hello from std` au journal du noyau, code de sortie 0 (livré) ; `std-panique` : message de panique puis `abort` (livré) ; `std-tls` : reporté, exige A3 |
-| [4.2](../plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | `fs`, `env`, temps ; espace de noms, dossier courant, environnement dans le bloc de démarrage | scénario `std-fs` : écrire, lire, renommer, lister, supprimer sous `/data` ; `metadata().modified()` à moins de 1 s de `SystemTime::now()` ; `File::open("/system/…")` sans préfixe → `NotFound` ; `..` au-delà de `/data` → `NotFound` ; résultat vérifié hors ligne par `xtask disk ls` |
+| [4.2](../plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | `fs`, `env`, temps ; espace de noms, dossier courant, environnement dans le bloc de démarrage ; **livré en 0.3.0 : temps, `fs` en lecture seule sur `ardoised` ; `env` vide faute de bloc de démarrage ; écriture à suivre** | scénario `std-fs` : écrire, lire, renommer, lister, supprimer sous `/data` ; `metadata().modified()` à moins de 1 s de `SystemTime::now()` ; `File::open("/system/…")` sans préfixe → `NotFound` ; `..` au-delà de `/data` → `NotFound` ; résultat vérifié hors ligne par `xtask disk ls` |
 | [4.3](../plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | Fils, synchronisation, `park`, déroulement (`panic = unwind`), aléa | scénario `std-sync` : 8 fils, canal, `Mutex`, `Condvar`, `RwLock` : somme attendue ; `catch_unwind` d'une panique → `std: caught`; deux lancements → graines de `HashMap` différentes |
 | [4.4](../plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | `process`, tuyaux, `std::os::silex` | scénario `std-process` : un parent lance un enfant avec arguments, environnement et sortie en tuyau, lit `bonjour 42`, code de sortie 3 ; l'enfant liste son espace de noms → exactement `/config /cache /data` ; avec `namespace("/src", …)` → `/src` en plus |
 | [4.5](../plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | Exécuteur de tests sous QEMU (`runner` de `cargo` → `xtask`), crates ordinaires vendues | scénario `std-tests` : une sélection des tests de `std` (fichiers, fils, processus, collections, formatage) et les tests de `regex`, `serde_json`, `memchr` (vendues pour les tests, licences permissives à vérifier, listées dans `docs/dependencies.md`) passent sur Silex — liste des tests et nombre de réussites comparés à l'hôte ; mesures de 10 consignées dans le CHANGELOG |

@@ -15,6 +15,12 @@ Les sources de `library/` elles-mêmes ne sont pas dans ce dépôt : elles
 viennent du composant `rust-src` de la chaîne épinglée, au moment de la
 construction (scripts/std.sh).
 
+`toolchain/amont/ardoise-0001-rustc-dep-of-std.patch` modifie le dépôt
+Ardoise (MIT OR Apache-2.0, les auteurs de Silex), appliqué sur une copie
+seulement, jamais sur le dépôt. `silex-rt-std` recopie, au-dessus de son
+`basalte-sys`, la réalisation du transport du protocole de fichiers
+d'`ardoise-rt` (même licence), comme Ardoise le prévoit.
+
 `pyrite-banc`, outil de l'hôte, dépend de `gres-banc` (dépôt Grès,
 MIT OR Apache-2.0, les auteurs de Silex), pris à son tag publié.
 

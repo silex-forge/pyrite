@@ -1,0 +1,551 @@
+diff --git a/std/src/sys/fs/mod.rs b/std/src/sys/fs/mod.rs
+index 0c297c5..02d4a1d 100644
+--- a/std/src/sys/fs/mod.rs
++++ b/std/src/sys/fs/mod.rs
+@@ -45,6 +45,10 @@ cfg_select! {
+         mod vexos;
+         use vexos as imp;
+     }
++    target_os = "silex" => {
++        mod silex;
++        use silex as imp;
++    }
+     _ => {
+         mod unsupported;
+         use unsupported as imp;
+diff --git a/std/src/sys/fs/silex.rs b/std/src/sys/fs/silex.rs
+new file mode 100644
+index 0000000..b6717d2
+--- /dev/null
++++ b/std/src/sys/fs/silex.rs
+@@ -0,0 +1,514 @@
++//! Silex : fichiers en **lecture seule** sur le service de fichiers que le
++//! manifeste donne au processus (la première capacité `endpoint:`),
++//! protocole `SFS1` d'Ardoise. Tout passe par `silex_rt_std::fs` (logique,
++//! chemins, erreurs) et `silex_rt_std::sys::files` (l'appel `call` sur
++//! cette capacité, droit `SEND`).
++//!
++//! - La racine `/` est le sous-arbre que le service donne au processus ;
++//!   le dossier courant aussi. `..` au-delà de la racine : `NotFound`.
++//! - Ouvrir, lire, se déplacer, métadonnées, lister un dossier,
++//!   `canonicalize`, `exists`. Les dates : `modified` seulement, à
++//!   l'horloge du service.
++//! - Toute écriture (créer, écrire, tronquer, renommer, supprimer, droits,
++//!   dates, liens) rend `Unsupported`. Sans service de fichiers, tout rend
++//!   `Unsupported`.
++//! - Un service qui répond hors protocole donne `InvalidData`, un service
++//!   mort une erreur : jamais de panique.
++
++use silex_rt_std::fs::{DirEntry as RawEntry, Files, FsError, Handle, Kind, Metadata, NAME_MAX};
++use silex_rt_std::sys::KernelLink;
++
++use crate::ffi::OsString;
++use crate::fmt;
++use crate::fs::TryLockError;
++use crate::hash::{Hash, Hasher};
++use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, SeekFrom};
++use crate::path::{Path, PathBuf};
++use crate::sync::atomic::{AtomicU64, Ordering};
++pub use crate::sys::fs::common::Dir;
++use crate::sys::time::SystemTime;
++
++/// L'erreur de `std` pour une erreur de la couche de fichiers.
++fn error(e: FsError) -> io::Error {
++    let kind = match e {
++        FsError::NoService | FsError::ReadOnlyStd | FsError::Unsupported => {
++            io::ErrorKind::Unsupported
++        }
++        FsError::NotFound => io::ErrorKind::NotFound,
++        FsError::AlreadyExists => io::ErrorKind::AlreadyExists,
++        FsError::NotADirectory => io::ErrorKind::NotADirectory,
++        FsError::IsADirectory => io::ErrorKind::IsADirectory,
++        FsError::DirectoryNotEmpty => io::ErrorKind::DirectoryNotEmpty,
++        FsError::InvalidFilename => io::ErrorKind::InvalidFilename,
++        FsError::InvalidInput => io::ErrorKind::InvalidInput,
++        FsError::StorageFull => io::ErrorKind::StorageFull,
++        FsError::QuotaExceeded => io::ErrorKind::QuotaExceeded,
++        FsError::ReadOnlyFilesystem => io::ErrorKind::ReadOnlyFilesystem,
++        FsError::FileTooLarge => io::ErrorKind::FileTooLarge,
++        FsError::PermissionDenied => io::ErrorKind::PermissionDenied,
++        FsError::InvalidData => io::ErrorKind::InvalidData,
++        FsError::Other => io::ErrorKind::Other,
++    };
++    io::Error::new(kind, e.message())
++}
++
++fn read_only<T>() -> io::Result<T> {
++    Err(error(FsError::ReadOnlyStd))
++}
++
++fn files() -> io::Result<Files<KernelLink>> {
++    silex_rt_std::sys::files().map_err(error)
++}
++
++fn path_bytes(path: &Path) -> &[u8] {
++    path.as_os_str().as_encoded_bytes()
++}
++
++/// Ferme `handle`, sans rien en rendre (fin d'un `File` ou d'un
++/// `ReadDir`) : une poignée que le service ne connaît plus est déjà fermée.
++fn close(handle: Handle) {
++    if let Ok(mut files) = silex_rt_std::sys::files() {
++        let _ = files.close(handle);
++    }
++}
++
++pub struct File {
++    handle: Handle,
++    position: AtomicU64,
++}
++
++#[derive(Clone)]
++pub struct FileAttr {
++    meta: Metadata,
++}
++
++pub struct ReadDir {
++    dir: Handle,
++    root: PathBuf,
++    after: Vec<u8>,
++    done: bool,
++}
++
++pub struct DirEntry {
++    root: PathBuf,
++    name: Vec<u8>,
++    meta: Metadata,
++}
++
++#[derive(Clone, Debug)]
++pub struct OpenOptions {
++    read: bool,
++    write: bool,
++    append: bool,
++    truncate: bool,
++    create: bool,
++    create_new: bool,
++}
++
++#[derive(Copy, Clone, Debug, Default)]
++pub struct FileTimes {}
++
++#[derive(Clone, PartialEq, Eq, Debug)]
++pub struct FilePermissions {
++    readonly: bool,
++}
++
++#[derive(Copy, Clone, PartialEq, Eq, Debug)]
++pub struct FileType {
++    kind: Kind,
++}
++
++#[derive(Debug)]
++pub struct DirBuilder {}
++
++impl FileAttr {
++    pub fn size(&self) -> u64 {
++        self.meta.size
++    }
++
++    /// Lecture seule : la `std` de Silex n'écrit pas.
++    pub fn perm(&self) -> FilePermissions {
++        FilePermissions { readonly: true }
++    }
++
++    pub fn file_type(&self) -> FileType {
++        FileType { kind: self.meta.kind }
++    }
++
++    pub fn modified(&self) -> io::Result<SystemTime> {
++        Ok(SystemTime::from_unix_nanos(self.meta.modified))
++    }
++
++    pub fn accessed(&self) -> io::Result<SystemTime> {
++        Err(io::const_error!(io::ErrorKind::Unsupported, "no access time on Silex"))
++    }
++
++    pub fn created(&self) -> io::Result<SystemTime> {
++        Err(io::const_error!(io::ErrorKind::Unsupported, "no creation time on Silex"))
++    }
++}
++
++impl fmt::Debug for FileAttr {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("FileAttr").field("meta", &self.meta).finish()
++    }
++}
++
++impl FilePermissions {
++    pub fn readonly(&self) -> bool {
++        self.readonly
++    }
++
++    pub fn set_readonly(&mut self, readonly: bool) {
++        self.readonly = readonly
++    }
++}
++
++impl FileTimes {
++    pub fn set_accessed(&mut self, _t: SystemTime) {}
++    pub fn set_modified(&mut self, _t: SystemTime) {}
++}
++
++impl FileType {
++    pub fn is_dir(&self) -> bool {
++        self.kind == Kind::Directory
++    }
++
++    pub fn is_file(&self) -> bool {
++        self.kind == Kind::File
++    }
++
++    pub fn is_symlink(&self) -> bool {
++        self.kind == Kind::Link
++    }
++}
++
++impl Hash for FileType {
++    fn hash<H: Hasher>(&self, h: &mut H) {
++        self.kind.code().hash(h);
++    }
++}
++
++impl fmt::Debug for ReadDir {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("ReadDir").field("root", &self.root).finish_non_exhaustive()
++    }
++}
++
++impl Iterator for ReadDir {
++    type Item = io::Result<DirEntry>;
++
++    fn next(&mut self) -> Option<io::Result<DirEntry>> {
++        if self.done {
++            return None;
++        }
++        let mut name = [0u8; NAME_MAX];
++        let found = files().and_then(|mut files| {
++            files.next_entry(self.dir, &self.after, &mut name).map_err(error)
++        });
++        match found {
++            Ok(Some(RawEntry { len, meta })) => {
++                let name = name.get(..len).unwrap_or(&[]).to_vec();
++                self.after = name.clone();
++                Some(Ok(DirEntry { root: self.root.clone(), name, meta }))
++            }
++            Ok(None) => {
++                self.done = true;
++                None
++            }
++            Err(e) => {
++                // Une erreur finit le parcours : il ne reprendrait pas.
++                self.done = true;
++                Some(Err(e))
++            }
++        }
++    }
++}
++
++impl Drop for ReadDir {
++    fn drop(&mut self) {
++        close(self.dir);
++    }
++}
++
++impl DirEntry {
++    pub fn path(&self) -> PathBuf {
++        self.root.join(self.file_name())
++    }
++
++    pub fn file_name(&self) -> OsString {
++        // SAFETY: sur Silex, `OsString` est faite d'octets quelconques
++        // (`sys::os_str::bytes`) ; le nom vient du service, valide pour
++        // Ardoise (UTF-8, sans `/` ni NUL).
++        unsafe { OsString::from_encoded_bytes_unchecked(self.name.clone()) }
++    }
++
++    pub fn metadata(&self) -> io::Result<FileAttr> {
++        Ok(FileAttr { meta: self.meta })
++    }
++
++    pub fn file_type(&self) -> io::Result<FileType> {
++        Ok(FileType { kind: self.meta.kind })
++    }
++}
++
++impl OpenOptions {
++    pub fn new() -> OpenOptions {
++        OpenOptions {
++            read: false,
++            write: false,
++            append: false,
++            truncate: false,
++            create: false,
++            create_new: false,
++        }
++    }
++
++    pub fn read(&mut self, read: bool) {
++        self.read = read;
++    }
++    pub fn write(&mut self, write: bool) {
++        self.write = write;
++    }
++    pub fn append(&mut self, append: bool) {
++        self.append = append;
++    }
++    pub fn truncate(&mut self, truncate: bool) {
++        self.truncate = truncate;
++    }
++    pub fn create(&mut self, create: bool) {
++        self.create = create;
++    }
++    pub fn create_new(&mut self, create_new: bool) {
++        self.create_new = create_new;
++    }
++}
++
++impl File {
++    pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
++        if opts.write || opts.append || opts.truncate || opts.create || opts.create_new {
++            return read_only();
++        }
++        if !opts.read {
++            return Err(io::const_error!(io::ErrorKind::InvalidInput, "no access mode given"));
++        }
++        let (handle, _) = files()?.open_file(path_bytes(path)).map_err(error)?;
++        Ok(File { handle, position: AtomicU64::new(0) })
++    }
++
++    pub fn file_attr(&self) -> io::Result<FileAttr> {
++        let meta = files()?.stat(self.handle).map_err(error)?;
++        Ok(FileAttr { meta })
++    }
++
++    /// Rien à écrire : la `std` de Silex ne fait que lire.
++    pub fn fsync(&self) -> io::Result<()> {
++        Ok(())
++    }
++
++    pub fn datasync(&self) -> io::Result<()> {
++        Ok(())
++    }
++
++    pub fn lock(&self) -> io::Result<()> {
++        Err(io::const_error!(io::ErrorKind::Unsupported, "no file locks on Silex"))
++    }
++
++    pub fn lock_shared(&self) -> io::Result<()> {
++        self.lock()
++    }
++
++    pub fn try_lock(&self) -> Result<(), TryLockError> {
++        Err(TryLockError::Error(io::const_error!(
++            io::ErrorKind::Unsupported,
++            "no file locks on Silex"
++        )))
++    }
++
++    pub fn try_lock_shared(&self) -> Result<(), TryLockError> {
++        self.try_lock()
++    }
++
++    pub fn unlock(&self) -> io::Result<()> {
++        self.lock()
++    }
++
++    pub fn truncate(&self, _size: u64) -> io::Result<()> {
++        read_only()
++    }
++
++    pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
++        let at = self.position.load(Ordering::Relaxed);
++        let count = files()?.read(self.handle, at, buf).map_err(error)?;
++        let moved = u64::try_from(count).ok().and_then(|n| at.checked_add(n));
++        self.position.store(moved.unwrap_or(u64::MAX), Ordering::Relaxed);
++        Ok(count)
++    }
++
++    pub fn read_vectored(&self, bufs: &mut [IoSliceMut<'_>]) -> io::Result<usize> {
++        io::default_read_vectored(|buf| self.read(buf), bufs)
++    }
++
++    pub fn is_read_vectored(&self) -> bool {
++        false
++    }
++
++    pub fn read_buf(&self, cursor: BorrowedCursor<'_>) -> io::Result<()> {
++        io::default_read_buf(|buf| self.read(buf), cursor)
++    }
++
++    pub fn write(&self, _buf: &[u8]) -> io::Result<usize> {
++        read_only()
++    }
++
++    pub fn write_vectored(&self, _bufs: &[IoSlice<'_>]) -> io::Result<usize> {
++        read_only()
++    }
++
++    pub fn is_write_vectored(&self) -> bool {
++        false
++    }
++
++    pub fn flush(&self) -> io::Result<()> {
++        Ok(())
++    }
++
++    pub fn seek(&self, pos: SeekFrom) -> io::Result<u64> {
++        let (base, delta) = match pos {
++            SeekFrom::Start(at) => {
++                self.position.store(at, Ordering::Relaxed);
++                return Ok(at);
++            }
++            SeekFrom::Current(delta) => (self.position.load(Ordering::Relaxed), delta),
++            SeekFrom::End(delta) => (self.file_attr()?.size(), delta),
++        };
++        let at = base.checked_add_signed(delta).ok_or(io::const_error!(
++            io::ErrorKind::InvalidInput,
++            "invalid seek to a negative or overflowing position"
++        ))?;
++        self.position.store(at, Ordering::Relaxed);
++        Ok(at)
++    }
++
++    pub fn size(&self) -> Option<io::Result<u64>> {
++        Some(self.file_attr().map(|attr| attr.size()))
++    }
++
++    pub fn tell(&self) -> io::Result<u64> {
++        Ok(self.position.load(Ordering::Relaxed))
++    }
++
++    pub fn duplicate(&self) -> io::Result<File> {
++        Err(io::const_error!(io::ErrorKind::Unsupported, "cannot duplicate a file on Silex"))
++    }
++
++    pub fn set_permissions(&self, _perm: FilePermissions) -> io::Result<()> {
++        read_only()
++    }
++
++    pub fn set_times(&self, _times: FileTimes) -> io::Result<()> {
++        read_only()
++    }
++}
++
++impl Drop for File {
++    fn drop(&mut self) {
++        close(self.handle);
++    }
++}
++
++impl DirBuilder {
++    pub fn new() -> DirBuilder {
++        DirBuilder {}
++    }
++
++    pub fn mkdir(&self, _p: &Path) -> io::Result<()> {
++        read_only()
++    }
++}
++
++impl fmt::Debug for File {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("File").field("handle", &self.handle.raw()).finish()
++    }
++}
++
++pub fn readdir(p: &Path) -> io::Result<ReadDir> {
++    let dir = files()?.open_dir(path_bytes(p)).map_err(error)?;
++    Ok(ReadDir { dir, root: p.to_path_buf(), after: Vec::new(), done: false })
++}
++
++pub fn unlink(_p: &Path) -> io::Result<()> {
++    read_only()
++}
++
++pub fn rename(_old: &Path, _new: &Path) -> io::Result<()> {
++    read_only()
++}
++
++pub fn set_perm(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
++    read_only()
++}
++
++pub fn set_times(_p: &Path, _times: FileTimes) -> io::Result<()> {
++    read_only()
++}
++
++pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
++    read_only()
++}
++
++pub fn rmdir(_p: &Path) -> io::Result<()> {
++    read_only()
++}
++
++pub fn remove_dir_all(_path: &Path) -> io::Result<()> {
++    read_only()
++}
++
++pub fn exists(path: &Path) -> io::Result<bool> {
++    match files()?.stat_path(path_bytes(path)) {
++        Ok(_) => Ok(true),
++        Err(FsError::NotFound) => Ok(false),
++        Err(e) => Err(error(e)),
++    }
++}
++
++pub fn readlink(_p: &Path) -> io::Result<PathBuf> {
++    Err(io::const_error!(io::ErrorKind::Unsupported, "no symbolic links on Silex yet"))
++}
++
++pub fn symlink(_original: &Path, _link: &Path) -> io::Result<()> {
++    read_only()
++}
++
++pub fn link(_src: &Path, _dst: &Path) -> io::Result<()> {
++    read_only()
++}
++
++pub fn stat(p: &Path) -> io::Result<FileAttr> {
++    let meta = files()?.stat_path(path_bytes(p)).map_err(error)?;
++    Ok(FileAttr { meta })
++}
++
++/// Pas de lien suivi par le service : comme [`stat`].
++pub fn lstat(p: &Path) -> io::Result<FileAttr> {
++    stat(p)
++}
++
++/// Le chemin absolu sans `.` ni `..`, s'il existe.
++pub fn canonicalize(p: &Path) -> io::Result<PathBuf> {
++    let resolved = silex_rt_std::fs::resolve(path_bytes(p)).map_err(error)?;
++    stat(p)?;
++    let mut out = Vec::with_capacity(resolved.as_bytes().len() + 1);
++    out.push(b'/');
++    out.extend_from_slice(resolved.as_bytes());
++    // SAFETY: octets quelconques sur Silex (voir `DirEntry::file_name`) ;
++    // ceux-ci sont des noms valides pour Ardoise séparés par `/`.
++    Ok(PathBuf::from(unsafe { OsString::from_encoded_bytes_unchecked(out) }))
++}
++
++pub fn copy(_from: &Path, _to: &Path) -> io::Result<u64> {
++    read_only()
++}
++
+diff --git a/std/src/sys/time/silex.rs b/std/src/sys/time/silex.rs
+index f926ee0..78b5ac9 100644
+--- a/std/src/sys/time/silex.rs
++++ b/std/src/sys/time/silex.rs
+@@ -43,6 +43,11 @@ impl SystemTime {
+         SystemTime(Duration::from_nanos(silex_rt_std::sys::utc_ns().unwrap_or(0)))
+     }
+ 
++    /// Une date en nanosecondes depuis `UNIX_EPOCH` (dates des fichiers).
++    pub fn from_unix_nanos(ns: u64) -> SystemTime {
++        SystemTime(Duration::from_nanos(ns))
++    }
++
+     pub fn sub_time(&self, other: &SystemTime) -> Result<Duration, Duration> {
+         self.0.checked_sub(other.0).ok_or_else(|| other.0 - self.0)
+     }

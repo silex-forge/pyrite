@@ -9,13 +9,14 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.2.1 — cible `x86_64-unknown-silex` et `std` minimale.** Un
-programme Rust ordinaire (`println!`, `Vec`, `String`) se construit sur
-l'hôte pour Silex et tourne sous QEMU dans une image de Basalte, avec et
-sans KVM. Cette `std` est minimale : sortie standard vers le journal du
-noyau, tas, fin et `abort`, horloges (`Instant`, `SystemTime`) et
-`sleep` ; fichiers, fils, processus et réseau ne sont pas encore pris en
-charge (liste dans la
+**État : 0.3.0 — `std` qui lit des fichiers.** Un programme Rust
+ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
+`read_dir`, `Instant`, `sleep`) se construit sur l'hôte pour Silex et
+tourne sous QEMU dans une image de Basalte, avec et sans KVM. Cette `std`
+écrit sur le journal du noyau, alloue, mesure le temps, dort, et **lit**
+les fichiers du service de fichiers d'Ardoise qu'on lui donne ; écrire
+des fichiers, les arguments et l'environnement, les fils, les processus
+et le réseau ne sont pas encore pris en charge (liste dans la
 [conception](docs/design/etape-4-bibliotheque-standard.md), 9.2).
 `rustc` lui-même n'est pas encore reconstruit (voie légère, jalon 5.1).
 
@@ -24,22 +25,25 @@ charge (liste dans la
 Prérequis : la chaîne Rust épinglée (`rust-toolchain.toml`, avec
 `rust-src`), la *nightly* de Miri (`nightly-2026-12-06`, composant
 `miri`), `qemu-system-x86_64`, OVMF, `readelf`, et les dépôts frères
-`basalte` et `galet` à côté de celui-ci (sinon leurs dépôts publics) ;
+`basalte`, `galet`, `ardoise` et `quartz` à côté de celui-ci (sinon
+leurs dépôts publics) ;
 `pyrite-banc` prend `gres-banc` au tag publié de Grès (accès réseau à la
 première construction). L'intégration continue
 (`.github/workflows/ci.yml`) joue la porte complète sans KVM.
 
 | Commande | Effet |
 |---|---|
-| `scripts/basalte.sh [--build]` | copies de Basalte à la révision de `basalte.rev` sous `target/` ; avec `--build`, son chargeur et ses outils |
+| `scripts/basalte.sh [--build]` | copie de Basalte à la révision de `basalte.rev` sous `target/` ; avec `--build`, son chargeur et ses outils |
+| `scripts/ardoise.sh [--build]` | copie d'Ardoise à la révision de `ardoise.rev` sous `target/` (dont `ardoise-proto`, que prend `std::fs`) ; avec `--build`, son service de fichiers `ardoised` |
 | `scripts/std.sh [exemples/<programme>]` | `core`, `alloc`, `std` corrigées (`toolchain/patches/`) et le programme, pour la cible |
 | `scripts/cible.sh` | compare la spécification de la cible lue par `rustc` au fichier attendu |
-| `scripts/scenario.sh std-hello\|std-panique [--sans-kvm]` | image de Basalte avec le programme, démarrée sous QEMU et journal jugé par `pyrite-banc` (banc commun `gres-banc` de Grès) |
+| `scripts/scenario.sh std-hello\|std-panique\|std-fs [--sans-kvm]` | image de Basalte avec le programme, démarrée sous QEMU et journal jugé par `pyrite-banc` (banc commun `gres-banc` de Grès) |
 | `scripts/porte.sh` | porte de qualité complète (format, clippy, essais, Miri, cible, scénarios avec et sans KVM) |
 
 Organisation : `toolchain/` (spécification de la cible, série de
 correctifs de `library/`), `crates/silex-rt-std`
-(ce que `std` prend à Silex : départ, journal, tas, sortie, horloges),
+(ce que `std` prend à Silex : départ, journal, tas, sortie, horloges,
+fichiers),
 `crates/pyrite-banc` (banc des scénarios QEMU, outil de l'hôte), `exemples/`
 (programmes pour la cible), `essais/` (manifestes d'`init` des
 scénarios), `scripts/`.
@@ -104,7 +108,7 @@ par Basalte 0.11.0 ([`docs/exigences-amont.md`](docs/exigences-amont.md)).
 | Jalon | Version | Contenu |
 |---|---|---|
 | [4.1](docs/plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | cible `x86_64-unknown-silex`, `std` minimale (livré, voie légère) |
-| [4.2](docs/plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | fichiers, environnement, temps |
+| [4.2](docs/plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | fichiers, environnement, temps (livré en partie : temps, fichiers en lecture seule ; écriture et environnement à suivre) |
 | [4.3](docs/plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | fils, synchronisation, déroulement, aléa |
 | [4.4](docs/plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | processus, tuyaux, `std::os::silex` |
 | [4.5](docs/plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0 | exécuteur de tests, tests de `std`, crates ordinaires |

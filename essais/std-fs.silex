@@ -1,0 +1,29 @@
+# Scénario `std-fs` : un programme `std` lit les fichiers du service de
+# fichiers d'Ardoise (`ardoised`, volume en mémoire formaté au démarrage,
+# sous-arbre `home` donné aux clients), liste un dossier et mesure un
+# `sleep`, sur un noyau livré.
+#
+# `std` ne reçoit que le droit d'appeler le service (`endpoint:fs`, sa
+# première capacité `endpoint:`, que `std::fs` emploie) et son journal.
+# Service `check` : quand il finit avec 0, `init` écrit `init: all checks
+# passed` et le noyau arrête la machine.
+[system]
+reserve = 32M
+
+# Le service de fichiers d'Ardoise, comme dans le scénario `fichiers`
+# d'Ardoise : son point de réception et son journal, rien d'autre.
+[fs]
+source = boot:ardoised
+caps = [receive, log]
+quota = 24M
+priority = service
+restart = 5/30s
+
+[std]
+source = boot:std-fs
+after = [fs]
+caps = [endpoint:fs, log]
+quota = 4M
+priority = service
+restart = never
+role = check
