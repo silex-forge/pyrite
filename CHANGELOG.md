@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.2 — 2026-12-17 · « Sans couleur »
+
+- La CI de 0.14.1 échouait à `sbuild-vs-cargo` (`tests/vs_cargo.rs`) : côté cargo, aucune commande lue. La CI pose `CARGO_TERM_COLOR=always` ; `cargo build -v` glissait alors des séquences d'échappement devant `Running`, que l'essai ne reconnaissait plus, et la comparaison portait sur une liste vide. Reproduit avec `CARGO_TERM_COLOR=always` (même ligne en échec), puis avec un `CARGO_HOME` et un dossier de construction vides.
+- L'essai lance cargo avec `--color never` et sans les variables `CARGO_TERM_*` ; dans un dossier de construction neuf, il exige au moins une commande `rustc` lue, sinon il échoue en citant la sortie de cargo, au lieu de comparer à vide.
+- Vert avec et sans `CARGO_TERM_COLOR=always`, avec un `CARGO_HOME` vide ; porte ordinaire verte sous `CARGO_TERM_COLOR=always`.
+
 ## 0.14.1 — 2026-12-17 · « Les empreintes par Onyx »
 
 - `sbuild` calcule ses empreintes (nommage et contenu) par `onyx_crypto::digest::Sha256Stream` (Onyx v0.13.0, fonctionnalité `hash`, dépendance git épinglée sur le tag) au lieu de la crate `sha2` : Onyx est la seule couche cryptographique de Silex. Mêmes empreintes qu'en 0.14.0 : un essai fixe la valeur de référence de l'empreinte de nommage, `sbuild-vs-cargo` et la construction réelle repassent.

@@ -109,7 +109,9 @@ fn commands(lines: impl Iterator<Item = String>) -> BTreeMap<String, Vec<String>
 }
 
 /// `cargo` sans ce que l'environnement des essais lui ferait changer
-/// (profils, `rustflags`) : `sbuild` ne lit que les fichiers.
+/// (profils, `rustflags`, sortie : la CI demande la couleur, qui glisse des
+/// séquences d'échappement devant `Running`) : `sbuild` ne lit que les
+/// fichiers.
 fn clean_cargo() -> Command {
     let mut cmd = Command::new("cargo");
     for (key, _) in std::env::vars_os() {
@@ -117,6 +119,7 @@ fn clean_cargo() -> Command {
         if [
             "CARGO_PROFILE_",
             "CARGO_BUILD_",
+            "CARGO_TERM_",
             "CARGO_TARGET_",
             "CARGO_ENCODED_RUSTFLAGS",
             "RUSTFLAGS",
@@ -138,6 +141,8 @@ fn cargo(ws: &Path, target_dir: &Path, extra: &[&str]) -> BTreeMap<String, Vec<S
         .args([
             "build",
             "-v",
+            "--color",
+            "never",
             "--offline",
             "--locked",
             "--target",
@@ -150,10 +155,17 @@ fn cargo(ws: &Path, target_dir: &Path, extra: &[&str]) -> BTreeMap<String, Vec<S
         .unwrap();
     let text = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "cargo build failed:\n{text}");
-    commands(text.lines().filter_map(|l| {
+    let found = commands(text.lines().filter_map(|l| {
         let l = l.trim_start().strip_prefix("Running `")?;
         Some(l.strip_suffix('`').unwrap_or(l).to_owned())
-    }))
+    }));
+    // Dossier de construction neuf : cargo doit avoir lancé rustc. Sans
+    // commande lue, la comparaison ne prouverait rien.
+    assert!(
+        !found.is_empty(),
+        "cargo build -v in an empty target dir printed no `Running` line:\n{text}"
+    );
+    found
 }
 
 fn make_plan(ws: &Path, file: &Path) {
