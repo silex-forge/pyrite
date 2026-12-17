@@ -1,0 +1,53 @@
+# Service de fichiers de la chaîne de Pyrite sous Silex : la `std` de la
+# cible servie en lecture seule par le protocole d'Ardoise.
+#
+# Espace de travail à part, construit pour x86_64-unknown-none comme les
+# services d'Ardoise (scripts/ardoise.sh --build) : il dépend des crates
+# d'Ardoise et du Basalte qu'Ardoise épingle, pris dans le clone épinglé
+# par ardoise.rev (target/ardoise).
+[package]
+name = "pyrite-toolchaind"
+description = "Service de fichiers de la chaîne de Pyrite sous Silex : la std de la cible servie en lecture seule"
+version = "0.10.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.96"
+publish = false
+
+[[bin]]
+name = "pyrite-toolchaind"
+path = "src/main.rs"
+test = false
+bench = false
+
+[workspace]
+
+[dependencies]
+ardoise-boucle = { path = "../../target/ardoise/services/boucle" }
+ardoise-core = { path = "../../target/ardoise/crates/ardoise-core" }
+ardoise-format = { path = "../../target/ardoise/crates/ardoise-format" }
+ardoise-rt = { path = "../../target/ardoise/services/rt" }
+ardoise-serve = { path = "../../target/ardoise/crates/ardoise-serve" }
+basalte-bootimg = { path = "../../target/ardoise/target/basalte/lib/bootimg" }
+basalte-sys = { path = "../../target/ardoise/target/basalte/user/sys", features = ["alloc"] }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "deny"
+
+[lints.clippy]
+arithmetic_side_effects = "deny"
+indexing_slicing = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"

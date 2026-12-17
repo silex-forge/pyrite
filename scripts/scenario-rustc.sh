@@ -10,7 +10,15 @@
 #   Cranelift calcule (`target_os="silex"`) ; code 0 ;
 # - `rustc --crate-type lib /Bienvenue.txt` : le fichier lu par `std::fs` au
 #   service d'Ardoise (`ardoised`), analysé, refusé avec le diagnostic
-#   attendu (ligne, colonne, extrait) ; code 1.
+#   attendu (ligne, colonne, extrait) ; code 1 ;
+#
+# puis la compilation sous Silex (`exemples/compilation`, lancé par
+# l'exécuteur avec la chaîne : PYRITE_TOOLCHAIN=1) : la `std` de la cible
+# lue sous `/toolchain` (service `pyrite-toolchaind`, lecture seule,
+# écriture refusée), `/bonjour.rs` écrit sur le volume d'Ardoise,
+# `/toolchain/bin/rustc` lancé par `std::process::Command` (l'exécutable lu
+# au service de la chaîne), qui en fait l'objet `/bonjour.o`
+# (ELF relocatable x86-64 qui définit `main`).
 #
 # La machine a 768 Mio, le lanceur 480 Mio, `rustc` 384 Mio (l'exécutable
 # fait 80 Mio, l'image de démarrage le porte).
@@ -33,11 +41,13 @@ export PYRITE_MEMOIRE=768 PYRITE_RESERVE=600M PYRITE_QUOTA=480M
 export PYRITE_QUOTA_ENFANT=$((384 << 20)) PYRITE_DELAI=600
 
 # run <code attendu> <arguments de rustc>… ; sur stdin, les lignes
-# attendues, et celles qui ne doivent pas paraître précédées de `!`.
+# attendues, et celles qui ne doivent pas paraître précédées de `!`. Le
+# programme essayé est `$program` (rustc par défaut).
+program="$rustc_silex"
 run() {
     local expected_code="$1" code=0 out line
     shift
-    out="$(scripts/silex-run.sh "$rustc_silex" "$@" 2>&1)" || code=$?
+    out="$(scripts/silex-run.sh "$program" "$@" 2>&1)" || code=$?
     local failed=0
     if ((code != expected_code)); then
         echo "rustc $* : code $code, attendu $expected_code" >&2
@@ -54,6 +64,7 @@ run() {
             failed=1
         fi
     done
+    grep -F 'measure:' <<<"$out" || true
     if ((failed)); then
         echo "--- sortie" >&2
         echo "$out" >&2
@@ -78,5 +89,20 @@ run 1 --crate-type lib /Bienvenue.txt <<'LINES'
 error: expected one of `!` or `::`, found `dans`
  --> /Bienvenue.txt:1:11
 1 | Bienvenue dans Silex.
+LINES
+
+scripts/std.sh exemples/lanceur >/dev/null 2>&1
+scripts/std.sh exemples/compilation >/dev/null 2>&1
+scripts/toolchain-image.sh >/dev/null
+program="target/exemples/x86_64-unknown-silex/release/std-compilation"
+export PYRITE_TOOLCHAIN=1 PYRITE_MEMOIRE=1536 PYRITE_RESERVE=1200M PYRITE_QUOTA=900M
+export PYRITE_QUOTA_ENFANT=$((800 << 20))
+run 0 $((640 << 20)) <<'LINES'
+toolchain: libstd found, read-only
+source: /bonjour.rs written
+rustc: exit 0
+object: /bonjour.o, ELF relocatable x86-64,
+bye
+!FAILED
 LINES
 echo "réussi rustc-silex ($mode)"

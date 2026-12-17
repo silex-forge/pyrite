@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0 — 2026-12-17 · « Compiler sous Silex »
+
+`rustc` compile un programme sous Silex : `bonjour.rs`, écrit sur le volume d'Ardoise, devient un objet.
+
+- **Espace de noms** (Basalte 0.13.0, bloc de lancement de version 2) : `silex_rt_std::namespace` choisit le service de fichiers d'un chemin au préfixe le plus long, composant par composant, après résolution de `.` et `..` (huit essais, sur l'hôte et sous Miri) ; `std::fs` y passe (un fichier ouvert garde son service ; renommer d'un service à l'autre : `CrossesDevices`) ; un enfant reçoit les entrées que son parent peut transmettre, et celles de `std::os::silex::process::CommandExt::mount(préfixe, poignée, droits)` (Basalte `spawn_in`) ; `std::os::silex::env::endpoints()` rend les capacités `endpoint:` d'un service. Correctif de `library/` 0018.
+- **`/toolchain`** : `scripts/toolchain-image.sh` fabrique un volume Ardoise (189 Mio) avec `toolchain/bin/rustc` et la `std` de la cible (seulement les fichiers du relevé de `x.py`) ; `pyrite-toolchaind` (`services/`, service `no_std` au-dessus d'`ardoise-serve`) le sert en lecture seule, lu en place dans l'image de démarrage, monté en lecture seule par `ardoise-core` ; le lanceur le monte sous `/toolchain` (`PYRITE_TOOLCHAIN=1 scripts/silex-run.sh`). Le volume voyage dans une section `.pyrite_volume` du service : l'image de démarrage n'accepte que des exécutables (demande amont A25).
+- **Compiler** : `exemples/compilation` trouve `libstd` sous `/toolchain`, se voit refuser d'y écrire, écrit `/bonjour.rs`, lance `/toolchain/bin/rustc --emit obj` par `std::process::Command` et vérifie `/bonjour.o` (ELF relocatable x86-64 qui définit `main`) : 33 à 37 s avec KVM, 169 à 185 s sans (machine de 1,5 Gio, `rustc` à 640 Mio ; lire `rustc` et les `rmeta` par messages de 256 octets en prend l'essentiel). Scénario `rustc-silex` étendu, avec et sans KVM ; rouge vu d'abord (le `rustc` de 0.9.0 : `E0463`, `std` introuvable).
+- Porte : format et clippy de `pyrite-toolchaind` ; `std-compilation` vérifié par `scripts/conformes.sh`.
+- Conception (étape 4 : 9.2 ; étape 5 : 11.3), plan 5.1, exigences amont (A25), README à jour (l'état disait encore 0.8.0).
+
 ## 0.9.0 — 2026-12-17 · « Écrire des fichiers »
 
 Premier pas vers un « bonjour » compilé sous Silex : `rustc` devra y écrire ses objets et son exécutable.

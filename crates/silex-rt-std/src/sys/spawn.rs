@@ -8,8 +8,8 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU8, Ordering};
 
-pub use basalte_sys::spawn::Grant;
-use basalte_sys::spawn::{Command, Loader};
+use basalte_sys::spawn::{Command, Loader, Mounts};
+pub use basalte_sys::spawn::{Grant, Mount};
 use basalte_sys::{
     ACCESS_READ, CAUSE_EXITED, CAUSE_FAULT, Error, INIT_SELF, MAX_MAP_PAGES, PROCESS_DEAD,
 };
@@ -146,6 +146,9 @@ pub struct Request<'a> {
     pub cwd: &'a str,
     /// Poignées données, sous leur nom.
     pub grants: &'a [Grant<'a>],
+    /// Espace de noms de l'enfant (vide : bloc de lancement de version 1,
+    /// sans espace de noms). L'enfant peut le transmettre aux siens.
+    pub mounts: &'a [Mount<'a>],
     /// Pages de quota, prises sur celui de ce processus.
     pub quota_pages: u64,
 }
@@ -153,7 +156,8 @@ pub struct Request<'a> {
 /// Lance un enfant. Capacités : `notification_create` (sa fin), puis
 /// celles du chargeur : `process_create` sur le quota de ce processus,
 /// `memory_create` à son compte, `memory_map` chez lui, `process_grant`
-/// des seules poignées nommées, `thread_create`, `process_start`.
+/// des seules poignées nommées et de celles de l'espace de noms,
+/// `thread_create`, `process_start`.
 ///
 /// # Safety
 ///
@@ -180,7 +184,16 @@ pub unsafe fn spawn(request: &Request<'_>) -> Result<Spawned, SpawnError> {
     };
     // SAFETY: par le contrat, personne d'autre n'emprunte le chargeur.
     let loader = unsafe { &mut *LOADER.0.get() };
-    match loader.spawn(&command) {
+    let spawned = if request.mounts.is_empty() {
+        loader.spawn(&command)
+    } else {
+        let mounts = Mounts {
+            inherit: true,
+            entries: request.mounts,
+        };
+        loader.spawn_in(&command, &mounts)
+    };
+    match spawned {
         Ok(child) => Ok(Spawned {
             process: child.process,
             ended,

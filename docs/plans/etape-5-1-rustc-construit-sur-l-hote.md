@@ -22,6 +22,13 @@ service d'Ardoise). Les tâches 3 à 6 (`clif-kernel`, `wild`, `silex-pe`,
 rapport) viennent dans les versions suivantes ; la numérotation 0.6.x
 ci-dessous, antérieure à la 0.6.0 livrée, est caduque.
 
+**État (0.10.0)** : `rustc` compile sous Silex — `/toolchain` (la `std`
+de la cible et `rustc`, volume Ardoise en lecture seule servi par
+`pyrite-toolchaind`) monté dans l'espace de noms ; `bonjour.rs` écrit sur
+le volume d'Ardoise devient `/bonjour.o` (conception de l'étape 5,
+11.3). L'éditeur de liens (`wild`, tâche 4) et le lancement de
+l'exécutable (jalon 5.2) viennent ensuite.
+
 0. Chaîne croisée par `x.py` sur l'hôte : archive de sources 1.96.0
    vérifiée, correctifs du compilateur (`toolchain/compilateur/` : cible
    intégrée, `bootstrap`, `rustdoc`) et de `library/`

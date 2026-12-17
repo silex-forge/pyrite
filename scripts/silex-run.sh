@@ -85,6 +85,40 @@ open(out, "wb").write(data.ljust(4096, b"\0"))
 PY
 objcopy --update-section .pyrite_args="$work/args.bin" "$launcher" "$work/pyrite-lanceur"
 
+# La chaîne sous Silex (PYRITE_TOOLCHAIN=1) : `pyrite-toolchaind` sert le
+# volume target/chaine/toolchain.img (scripts/toolchain-image.sh), porté
+# par sa section `.pyrite_volume`, en lecture seule, et le lanceur le
+# monte sous `/toolchain` chez le programme essayé : `rustc` y est
+# (`/toolchain/bin/rustc`).
+toolchain_programs=()
+toolchain_service=""
+run_caps="endpoint:fs+give, log:rate=8K+give, boot-image"
+run_after="fs"
+if [[ "${PYRITE_TOOLCHAIN:-0}" == 1 ]]; then
+    toolchaind="$root/target/pyrite-services/x86_64-unknown-none/release/pyrite-toolchaind"
+    for needed in "$toolchaind" "$root/target/chaine/toolchain.img"; do
+        [[ -f "$needed" ]] || {
+            echo "silex-run : $needed manque (scripts/ardoise.sh --build, scripts/toolchain-image.sh)" >&2
+            exit 101
+        }
+    done
+    # Le volume voyage dans une section du service, que le chargeur ne
+    # charge pas : l'image de démarrage n'accepte que des exécutables.
+    objcopy --add-section .pyrite_volume="$root/target/chaine/toolchain.img" \
+        --set-section-alignment .pyrite_volume=4096 \
+        "$toolchaind" "$work/pyrite-toolchaind"
+    toolchain_programs=(--program "pyrite-toolchaind=$work/pyrite-toolchaind")
+    toolchain_service="
+[toolchain]
+source = boot:pyrite-toolchaind
+caps = [receive+tag, boot-image, log]
+quota = 16M
+priority = service
+restart = 5/30s
+"
+    run_caps="endpoint:fs+give, endpoint:toolchain+give, log:rate=8K+give, boot-image"
+    run_after="fs, toolchain"
+fi
 cat >"$work/run.silex" <<MANIFEST
 # Exécuteur de Pyrite : \`pyrite-lanceur\` lance \`test\` (scripts/silex-run.sh).
 [system]
@@ -96,11 +130,11 @@ caps = [receive+tag, log]
 quota = 24M
 priority = service
 restart = 5/30s
-
+$toolchain_service
 [run]
 source = boot:pyrite-lanceur
-after = [fs]
-caps = [endpoint:fs+give, log:rate=8K+give, boot-image]
+after = [$run_after]
+caps = [$run_caps]
 quota = ${PYRITE_QUOTA:-160M}
 priority = service
 restart = never
@@ -112,7 +146,7 @@ MANIFEST
     cargo xtask image --manifest "$work/run.silex" \
         --program "pyrite-lanceur=$work/pyrite-lanceur" \
         --program "test=$elf" \
-        --program "ardoised=$ardoised" \
+        --program "ardoised=$ardoised" "${toolchain_programs[@]}" \
         --out "$work/boot.img"
     cargo xtask esp --loader target/run/esp/EFI/BOOT/BOOTX64.EFI \
         --image "$work/boot.img" --out "$work/esp"

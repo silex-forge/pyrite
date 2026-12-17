@@ -13,8 +13,10 @@
 //! - [`threads`] : places des fils dans l'espace d'adresses, page de
 //!   garde, et à qui est chaque place (logique pure) ;
 //! - [`fs`] : chemins, erreurs et client du protocole de fichiers
-//!   d'Ardoise, en lecture seule (logique pure, essayée contre un faux
-//!   service) ;
+//!   d'Ardoise, en lecture et en écriture (logique pure, essayée contre un
+//!   faux service et contre le vrai serveur d'Ardoise) ;
+//! - [`namespace`] : quel service sert quel chemin (préfixe le plus long,
+//!   logique pure) ;
 //! - `sys` (cible Silex seulement) : point de départ, journal, tas,
 //!   sortie, aléa, horloges, sommeil, fils, attentes et transport des
 //!   fichiers, chaque
@@ -28,6 +30,7 @@
 
 pub mod fs;
 pub mod line;
+pub mod namespace;
 pub mod ring;
 pub mod threads;
 pub mod time;

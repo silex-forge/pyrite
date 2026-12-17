@@ -10,6 +10,10 @@
 //! - Il lance `test` (le programme essayé, dans l'image de démarrage) avec
 //!   ces arguments, lui transmet son journal et ses fichiers, et prend sa
 //!   sortie et son erreur par des tuyaux.
+//! - S'il a une deuxième capacité `endpoint:` (le service de la chaîne,
+//!   `pyrite-toolchaind`, quand `PYRITE_TOOLCHAIN` le demande), il la
+//!   monte sous `/toolchain` dans l'espace de noms de `test`, que `test`
+//!   transmet à ses propres enfants.
 //! - Il recopie leurs lignes au journal **au débit que lui accorde le
 //!   manifeste de l'exécuteur** (`log:rate=8K` depuis Basalte 0.14.0 : une
 //!   rafale de 16 Kio, puis 8 Kio par seconde, chaque ligne coûtant sa
@@ -36,6 +40,14 @@ static ARGS: [u8; ARGS_BYTES] = [0; ARGS_BYTES];
 /// (`pyrite-lanceur:quota=<octets>`, `PYRITE_QUOTA_ENFANT` de
 /// `scripts/silex-run.sh`).
 const CHILD_QUOTA: u64 = 128 << 20;
+
+/// Où le programme essayé voit la deuxième capacité `endpoint:` du
+/// lanceur, s'il en a une : le service de la chaîne (`pyrite-toolchaind`).
+const TOOLCHAIN: &str = "/toolchain";
+
+/// Droits du point d'appel monté : appeler, et le redonner.
+const SEND: u64 = 16;
+const DUPLICATE: u64 = 64;
 
 /// Préfixe de l'argument qui donne le quota du programme essayé.
 const QUOTA_ARG: &str = "pyrite-lanceur:quota=";
@@ -129,7 +141,11 @@ fn main() {
     // emploient : le volume ne le porte pas. Déjà là, ou pas de service de
     // fichiers : rien à faire.
     let _ = std::fs::create_dir("/tmp");
-    let child = Command::new("test")
+    let mut command = Command::new("test");
+    if let Some(toolchain) = std::os::silex::env::endpoints().nth(1) {
+        command.mount(TOOLCHAIN, toolchain, SEND | DUPLICATE);
+    }
+    let child = command
         .args(args)
         .quota(quota)
         .stdout(Stdio::piped())

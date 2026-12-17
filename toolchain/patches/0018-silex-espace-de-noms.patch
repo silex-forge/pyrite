@@ -1,0 +1,339 @@
+diff --git a/std/src/os/silex.rs b/std/src/os/silex.rs
+index c76c331..95a929c 100644
+--- a/std/src/os/silex.rs
++++ b/std/src/os/silex.rs
+@@ -48,6 +48,15 @@ pub mod env {
+     pub fn named_handle(name: &str) -> Option<RawHandle> {
+         silex_rt_std::sys::named_handle(name)
+     }
++
++    /// Les capacités `endpoint:` que le manifeste donne à ce service, dans
++    /// l'ordre de son bloc de départ (aucune pour un programme lancé par un
++    /// autre). La première est le service de fichiers de `std::fs`. Aucun
++    /// appel au noyau.
++    #[stable(feature = "silex_ext", since = "1.96.0")]
++    pub fn endpoints() -> impl Iterator<Item = RawHandle> {
++        silex_rt_std::sys::endpoints()
++    }
+ }
+ 
+ #[stable(feature = "silex_ext", since = "1.96.0")]
+@@ -70,6 +79,17 @@ pub mod process {
+         /// processus (16 Mio par défaut).
+         #[stable(feature = "silex_ext", since = "1.96.0")]
+         fn quota(&mut self, bytes: u64) -> &mut Self;
++
++        /// Monte, dans l'espace de noms de l'enfant, le service de
++        /// fichiers `handle` (une poignée `SEND` de ce processus vers un
++        /// service d'Ardoise, ou bornée à l'un de ses dossiers) sous
++        /// `prefix`, chemin absolu normalisé (`/toolchain`), avec les
++        /// droits `rights` (`DUPLICATE` pour que l'enfant le transmette).
++        /// Un même préfixe est remplacé ; `/` remplace la racine. L'enfant
++        /// reçoit aussi, par défaut, l'espace de noms que ce processus
++        /// peut transmettre.
++        #[stable(feature = "silex_ext", since = "1.96.0")]
++        fn mount(&mut self, prefix: &str, handle: RawHandle, rights: u64) -> &mut Self;
+     }
+ 
+     #[stable(feature = "silex_ext", since = "1.96.0")]
+@@ -87,6 +107,15 @@ pub mod process {
+             self.as_inner_mut().quota(bytes);
+             self
+         }
++
++        fn mount(&mut self, prefix: &str, handle: RawHandle, rights: u64) -> &mut Self {
++            self.as_inner_mut().mount(crate::sys::process::ExtraGrant {
++                name: prefix.into(),
++                handle,
++                rights,
++            });
++            self
++        }
+     }
+ 
+     /// Ce que `ExitStatus` a de plus sur Silex.
+diff --git a/std/src/sys/fs/silex.rs b/std/src/sys/fs/silex.rs
+index 8ae9327..527e8b3 100644
+--- a/std/src/sys/fs/silex.rs
++++ b/std/src/sys/fs/silex.rs
+@@ -5,7 +5,10 @@
+ //! capacité, droit `SEND`).
+ //!
+ //! - La racine `/` est le sous-arbre que le service donne au processus ;
+-//!   le dossier courant aussi. `..` au-delà de la racine : `NotFound`.
++//!   chaque entrée de son espace de noms (`/toolchain`…) est servie par
++//!   son propre service, choisi au préfixe le plus long
++//!   (`silex_rt_std::namespace`) ; renommer d'un service à l'autre :
++//!   `CrossesDevices`. `..` au-delà de la racine : `NotFound`.
+ //! - Ouvrir, lire, écrire (à la position, ou à la fin avec `append`),
+ //!   créer, vider, fixer la taille, se déplacer, métadonnées, lister un
+ //!   dossier, créer et supprimer un dossier, supprimer un fichier,
+@@ -61,8 +64,21 @@ fn unsupported<T>(what: &'static str) -> io::Result<T> {
+     Err(io::Error::new(io::ErrorKind::Unsupported, what))
+ }
+ 
+-fn files() -> io::Result<Files<KernelLink>> {
+-    silex_rt_std::sys::files().map_err(error)
++/// Les fichiers du service au point d'appel `endpoint` (celui d'un
++/// fichier ou d'un dossier ouvert).
++fn files(endpoint: u64) -> io::Result<Files<KernelLink>> {
++    silex_rt_std::sys::files_at(endpoint).map_err(error)
++}
++
++/// `op` sur le service qui sert `path` dans l'espace de noms du processus
++/// (préfixe le plus long, `silex_rt_std::namespace`), avec le chemin dans
++/// son sous-arbre ; rend aussi ce point d'appel.
++fn at<T>(
++    path: &Path,
++    op: impl FnOnce(&mut Files<KernelLink>, &[u8]) -> Result<T, FsError>,
++) -> io::Result<(T, u64)> {
++    let (mut files, endpoint, rest) = silex_rt_std::sys::route(&path_bytes(path)).map_err(error)?;
++    op(&mut files, rest.as_bytes()).map(|t| (t, endpoint)).map_err(error)
+ }
+ 
+ /// Le chemin tel que le service le veut : absolu, un chemin relatif étant
+@@ -77,13 +93,15 @@ fn path_bytes(path: &Path) -> crate::borrow::Cow<'_, [u8]> {
+ 
+ /// Ferme `handle`, sans rien en rendre (fin d'un `File` ou d'un
+ /// `ReadDir`) : une poignée que le service ne connaît plus est déjà fermée.
+-fn close(handle: Handle) {
+-    if let Ok(mut files) = silex_rt_std::sys::files() {
++fn close(endpoint: u64, handle: Handle) {
++    if let Ok(mut files) = silex_rt_std::sys::files_at(endpoint) {
+         let _ = files.close(handle);
+     }
+ }
+ 
+ pub struct File {
++    /// Le service qui l'a ouvert.
++    endpoint: u64,
+     handle: Handle,
+     position: AtomicU64,
+     /// Chaque écriture va à la fin du fichier.
+@@ -96,6 +114,7 @@ pub struct FileAttr {
+ }
+ 
+ pub struct ReadDir {
++    endpoint: u64,
+     dir: Handle,
+     root: PathBuf,
+     after: Vec<u8>,
+@@ -217,7 +236,7 @@ impl Iterator for ReadDir {
+             return None;
+         }
+         let mut name = [0u8; NAME_MAX];
+-        let found = files().and_then(|mut files| {
++        let found = files(self.endpoint).and_then(|mut files| {
+             files.next_entry(self.dir, &self.after, &mut name).map_err(error)
+         });
+         match found {
+@@ -241,7 +260,7 @@ impl Iterator for ReadDir {
+ 
+ impl Drop for ReadDir {
+     fn drop(&mut self) {
+-        close(self.dir);
++        close(self.endpoint, self.dir);
+     }
+ }
+ 
+@@ -318,12 +337,12 @@ impl File {
+         if access.flags().is_none() {
+             return Err(io::const_error!(io::ErrorKind::InvalidInput, "invalid access mode"));
+         }
+-        let (handle, _) = files()?.open(&path_bytes(path), access).map_err(error)?;
+-        Ok(File { handle, position: AtomicU64::new(0), append: opts.append })
++        let ((handle, _), endpoint) = at(path, |f, p| f.open(p, access))?;
++        Ok(File { endpoint, handle, position: AtomicU64::new(0), append: opts.append })
+     }
+ 
+     pub fn file_attr(&self) -> io::Result<FileAttr> {
+-        let meta = files()?.stat(self.handle).map_err(error)?;
++        let meta = files(self.endpoint)?.stat(self.handle).map_err(error)?;
+         Ok(FileAttr { meta })
+     }
+ 
+@@ -331,7 +350,7 @@ impl File {
+     /// fichier) devient la génération courante, durable sur un volume
+     /// durable.
+     pub fn fsync(&self) -> io::Result<()> {
+-        files()?.sync().map_err(error)
++        files(self.endpoint)?.sync().map_err(error)
+     }
+ 
+     pub fn datasync(&self) -> io::Result<()> {
+@@ -362,12 +381,12 @@ impl File {
+     }
+ 
+     pub fn truncate(&self, size: u64) -> io::Result<()> {
+-        files()?.set_len(self.handle, size).map_err(error)
++        files(self.endpoint)?.set_len(self.handle, size).map_err(error)
+     }
+ 
+     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
+         let at = self.position.load(Ordering::Relaxed);
+-        let count = files()?.read(self.handle, at, buf).map_err(error)?;
++        let count = files(self.endpoint)?.read(self.handle, at, buf).map_err(error)?;
+         let moved = u64::try_from(count).ok().and_then(|n| at.checked_add(n));
+         self.position.store(moved.unwrap_or(u64::MAX), Ordering::Relaxed);
+         Ok(count)
+@@ -386,7 +405,7 @@ impl File {
+     }
+ 
+     pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
+-        let mut files = files()?;
++        let mut files = files(self.endpoint)?;
+         let at = if self.append {
+             files.stat(self.handle).map_err(error)?.size
+         } else {
+@@ -452,7 +471,7 @@ impl File {
+ 
+ impl Drop for File {
+     fn drop(&mut self) {
+-        close(self.handle);
++        close(self.endpoint, self.handle);
+     }
+ }
+ 
+@@ -462,7 +481,7 @@ impl DirBuilder {
+     }
+ 
+     pub fn mkdir(&self, p: &Path) -> io::Result<()> {
+-        files()?.make_dir(&path_bytes(p)).map_err(error)
++        at(p, |f, p| f.make_dir(p)).map(drop)
+     }
+ }
+ 
+@@ -473,16 +492,25 @@ impl fmt::Debug for File {
+ }
+ 
+ pub fn readdir(p: &Path) -> io::Result<ReadDir> {
+-    let dir = files()?.open_dir(&path_bytes(p)).map_err(error)?;
+-    Ok(ReadDir { dir, root: p.to_path_buf(), after: Vec::new(), done: false })
++    let (dir, endpoint) = at(p, |f, p| f.open_dir(p))?;
++    Ok(ReadDir { endpoint, dir, root: p.to_path_buf(), after: Vec::new(), done: false })
+ }
+ 
+ pub fn unlink(p: &Path) -> io::Result<()> {
+-    files()?.remove_file(&path_bytes(p)).map_err(error)
++    at(p, |f, p| f.remove_file(p)).map(drop)
+ }
+ 
+ pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
+-    files()?.rename(&path_bytes(old), &path_bytes(new)).map_err(error)
++    let route = |p: &Path| silex_rt_std::sys::route(&path_bytes(p)).map_err(error);
++    let (mut files, from, old) = route(old)?;
++    let (_, to, new) = route(new)?;
++    if from != to {
++        return Err(io::const_error!(
++            io::ErrorKind::CrossesDevices,
++            "rename between two file services"
++        ));
++    }
++    files.rename(old.as_bytes(), new.as_bytes()).map_err(error)
+ }
+ 
+ pub fn set_perm(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
+@@ -498,7 +526,7 @@ pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
+ }
+ 
+ pub fn rmdir(p: &Path) -> io::Result<()> {
+-    files()?.remove_dir(&path_bytes(p)).map_err(error)
++    at(p, |f, p| f.remove_dir(p)).map(drop)
+ }
+ 
+ /// Parcours de `common` (lister, supprimer les fichiers, puis le dossier).
+@@ -507,10 +535,10 @@ pub fn remove_dir_all(path: &Path) -> io::Result<()> {
+ }
+ 
+ pub fn exists(path: &Path) -> io::Result<bool> {
+-    match files()?.stat_path(&path_bytes(path)) {
++    match at(path, |f, p| f.stat_path(p)) {
+         Ok(_) => Ok(true),
+-        Err(FsError::NotFound) => Ok(false),
+-        Err(e) => Err(error(e)),
++        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
++        Err(e) => Err(e),
+     }
+ }
+ 
+@@ -527,7 +555,7 @@ pub fn link(_src: &Path, _dst: &Path) -> io::Result<()> {
+ }
+ 
+ pub fn stat(p: &Path) -> io::Result<FileAttr> {
+-    let meta = files()?.stat_path(&path_bytes(p)).map_err(error)?;
++    let (meta, _) = at(p, |f, p| f.stat_path(p))?;
+     Ok(FileAttr { meta })
+ }
+ 
+diff --git a/std/src/sys/process/silex.rs b/std/src/sys/process/silex.rs
+index 8702abc..c751c46 100644
+--- a/std/src/sys/process/silex.rs
++++ b/std/src/sys/process/silex.rs
+@@ -9,6 +9,10 @@
+ //!   parent lui donne : `log` et `fs` s'il les a, les tuyaux de ses flux
+ //!   (`stdout`, `stdout.data`, `stdout.room`…), et celles de
+ //!   `std::os::silex::process::CommandExt::grant`.
++//! - Son espace de noms : les entrées de celui du parent que son lanceur
++//!   lui permet de transmettre et qu'il peut donner (droit `DUPLICATE`),
++//!   puis celles de `CommandExt::mount` ; aucun s'il n'y en a pas (bloc de
++//!   lancement de version 1).
+ //! - Son quota (16 Mio par défaut, `CommandExt::quota`) est pris sur
+ //!   celui du parent et lui revient à sa fin.
+ //! - `Stdio::inherit()` : l'enfant écrit au journal du parent si le
+@@ -68,6 +72,9 @@ pub struct Command {
+     stdout: Option<Stdio>,
+     stderr: Option<Stdio>,
+     grants: Vec<ExtraGrant>,
++    /// Entrées de l'espace de noms ajoutées par `CommandExt::mount` (le
++    /// nom de `ExtraGrant` est le préfixe).
++    mounts: Vec<ExtraGrant>,
+     quota: u64,
+ }
+ 
+@@ -179,6 +186,7 @@ impl Command {
+             stdout: None,
+             stderr: None,
+             grants: Vec::new(),
++            mounts: Vec::new(),
+             quota: DEFAULT_QUOTA_BYTES,
+         }
+     }
+@@ -211,6 +219,11 @@ impl Command {
+         self.grants.push(grant);
+     }
+ 
++    pub fn mount(&mut self, mount: ExtraGrant) {
++        self.mounts.retain(|m| m.name != mount.name);
++        self.mounts.push(mount);
++    }
++
+     pub fn quota(&mut self, bytes: u64) {
+         self.quota = bytes;
+     }
+@@ -294,6 +307,18 @@ impl Command {
+         for g in &self.grants {
+             names.push((g.name.clone(), g.handle, g.rights));
+         }
++        // L'espace de noms : celui que ce processus peut transmettre, puis
++        // les entrées de `CommandExt::mount`, qui remplacent un même
++        // préfixe.
++        let mut mounts: Vec<(String, u64, u64)> = silex_rt_std::sys::inherited_mounts()
++            .map(|(prefix, handle, rights)| (prefix.as_str().into(), handle, rights))
++            .filter(|(prefix, ..)| !self.mounts.iter().any(|m| m.name == *prefix))
++            .collect();
++        mounts.extend(self.mounts.iter().map(|m| (m.name.clone(), m.handle, m.rights)));
++        let mounts: Vec<rt::Mount<'_>> = mounts
++            .iter()
++            .map(|(prefix, handle, rights)| rt::Mount { prefix, handle: *handle, rights: *rights })
++            .collect();
+         let grants: Vec<rt::Grant<'_>> = names
+             .iter()
+             .map(|(name, handle, rights)| rt::Grant {
+@@ -309,6 +334,7 @@ impl Command {
+             env: &env,
+             cwd,
+             grants: &grants,
++            mounts: &mounts,
+             quota_pages: self.quota.div_ceil(PAGE),
+         };
+         let spawned = {

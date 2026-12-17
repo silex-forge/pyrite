@@ -22,8 +22,9 @@ use basalte_sys::heap::{ProcessHeap, heap_words};
 use basalte_sys::start::{Cap, Launch, StartWord, launch_block, start_block};
 use basalte_sys::{EXIT_PANIC, Error, LOG_LINE_MAX, message_info};
 
-use crate::fs::{Files, FsError};
+use crate::fs::{Files, FsError, ServicePath};
 use crate::line::{LINE_MAX, LineBuffer};
+use crate::namespace::{Namespace, Prefix};
 use crate::threads::{Layout as SlotLayout, Owned, START_RECORD, Slots};
 use crate::time::{deadline, wait_deadline, woken};
 use crate::tls::{PHDR_BYTES, Template};
@@ -78,6 +79,21 @@ impl<T> SetOnce<T> {
 /// nommées), projeté en lecture pour la vie du processus.
 static LAUNCH: SetOnce<Launch<'static>> = SetOnce::new();
 
+/// L'espace de noms du processus : la racine (service de fichiers) et les
+/// entrées de son bloc de lancement ; fixé par [`start`].
+static NAMESPACE: SetOnce<Namespace> = SetOnce::new();
+
+/// Le lanceur permet de transmettre l'espace de noms (drapeau
+/// `NAMESPACE_INHERIT` du bloc de lancement).
+static NAMESPACE_INHERIT: AtomicBool = AtomicBool::new(false);
+
+/// Capacités `endpoint:` du bloc de départ (service lancé par `init`),
+/// dans son ordre ; 0 au-delà.
+static ENDPOINTS: SetOnce<[u64; MAX_ENDPOINTS]> = SetOnce::new();
+
+/// Capacités `endpoint:` retenues, au plus.
+const MAX_ENDPOINTS: usize = 8;
+
 /// Mods pipes et lancement.
 mod pipes;
 pub mod spawn;
@@ -108,7 +124,9 @@ static HEAP: ProcessHeap<{ heap_words(HEAP_BYTES) }> = ProcessHeap::new();
 ///
 /// - le journal : capacité `log`, sinon la poignée nommée `log` ;
 /// - le service de fichiers : première capacité `endpoint:`, sinon la
-///   poignée nommée `fs` ;
+///   poignée nommée `fs` ; l'espace de noms : cette racine, puis les
+///   entrées du bloc de lancement (version 2 ; une entrée `/` remplace la
+///   racine ; une entrée invalide est ignorée) ;
 /// - l'image de démarrage : capacité `boot-image`, sinon nommée `boot` ;
 /// - la page du tampon de messages du fil initial ;
 /// - arguments, environnement, dossier courant ;
@@ -150,6 +168,31 @@ pub unsafe fn start(word: u64, thread_name: fn(&mut [u8]) -> usize) {
     if let Some(endpoint) = endpoint {
         FS_ENDPOINT.store(endpoint, Ordering::Relaxed);
     }
+    let mut namespace = Namespace::with_root(endpoint.unwrap_or(0));
+    if let Some(launch) = launch.as_ref() {
+        for (prefix, handle) in launch.namespace() {
+            let _ = namespace.mount(prefix.as_bytes(), u64::from(handle));
+        }
+        NAMESPACE_INHERIT.store(launch.inherits(), Ordering::Relaxed);
+    }
+    let mut endpoints = [0; MAX_ENDPOINTS];
+    if let Some(block) = block.as_ref() {
+        let found = block
+            .grants()
+            .iter()
+            .filter(|g| matches!(g.cap, Cap::Endpoint(_)))
+            .filter_map(|g| g.handle);
+        for (slot, handle) in endpoints.iter_mut().zip(found) {
+            *slot = u64::from(handle);
+        }
+    }
+    // SAFETY: fil initial, avant tout autre accès (contrat de `start`).
+    unsafe { ENDPOINTS.set(endpoints) };
+    if namespace.root() != 0 {
+        FS_ENDPOINT.store(namespace.root(), Ordering::Relaxed);
+    }
+    // SAFETY: fil initial, avant tout autre accès (contrat de `start`).
+    unsafe { NAMESPACE.set(namespace) };
     if let Some(boot) = from_block(Cap::BootImage).or_else(|| named("boot")) {
         BOOT.store(boot, Ordering::Relaxed);
     }
@@ -257,6 +300,33 @@ pub fn inherited() -> [(&'static str, u64, u64); 2] {
     let (log, log_rights) = grantable(LOG.load(Ordering::Relaxed));
     let (fs, fs_rights) = grantable(FS_ENDPOINT.load(Ordering::Relaxed));
     [("log", log, log_rights), ("fs", fs, fs_rights)]
+}
+
+/// Les capacités `endpoint:` du manifeste de ce service, dans l'ordre du
+/// bloc de départ (vide pour un programme lancé par un autre). Aucun
+/// appel au noyau.
+pub fn endpoints() -> impl Iterator<Item = u64> {
+    ENDPOINTS
+        .get()
+        .copied()
+        .unwrap_or([0; MAX_ENDPOINTS])
+        .into_iter()
+        .filter(|&h| h != 0)
+}
+
+/// Entrées de l'espace de noms qu'un enfant reçoit par défaut : toutes
+/// celles de ce processus que son lanceur lui permet de transmettre
+/// (`NAMESPACE_INHERIT`) et qu'il peut donner (droit `DUPLICATE`), avec
+/// ses droits. Capacité : `handle_info` de chacune.
+pub fn inherited_mounts() -> impl Iterator<Item = (Prefix, u64, u64)> {
+    let inherit = NAMESPACE_INHERIT.load(Ordering::Relaxed);
+    namespace()
+        .entries()
+        .filter(move |_| inherit)
+        .filter_map(|(prefix, handle)| {
+            let rights = spawn::rights_of(handle).unwrap_or(0);
+            (rights & DUPLICATE != 0).then_some((prefix, handle, rights))
+        })
 }
 
 /// Vrai si la sortie `stream` de ce processus va au journal et qu'un
@@ -814,7 +884,36 @@ impl Link for KernelLink {
 /// [`FsError::NoService`] si le manifeste ne lui donne aucune capacité
 /// `endpoint:` (ou pas de tampon de messages).
 pub fn files() -> Result<Files<KernelLink>, FsError> {
-    let endpoint = FS_ENDPOINT.load(Ordering::Relaxed);
+    files_at(FS_ENDPOINT.load(Ordering::Relaxed))
+}
+
+/// L'espace de noms du processus (vide avant [`start`]).
+#[must_use]
+pub fn namespace() -> &'static Namespace {
+    NAMESPACE.get().unwrap_or(&Namespace::EMPTY)
+}
+
+/// Les fichiers du service qui sert `path` dans l'espace de noms, et le
+/// chemin dans son sous-arbre. Capacité : la poignée de ce service
+/// (`SEND`), employée par les appels de [`Files`].
+///
+/// # Errors
+///
+/// Celles de [`Namespace::route`] ; [`FsError::NoService`] sans tampon de
+/// messages.
+pub fn route(path: &[u8]) -> Result<(Files<KernelLink>, u64, ServicePath), FsError> {
+    let (endpoint, rest) = namespace().route(path)?;
+    Ok((files_at(endpoint)?, endpoint, rest))
+}
+
+/// Les fichiers du service au point d'appel `endpoint` (une poignée de
+/// l'espace de noms, retenue par un fichier ouvert). Capacité : cette
+/// poignée (`SEND`).
+///
+/// # Errors
+///
+/// [`FsError::NoService`] pour la poignée 0 ou sans tampon de messages.
+pub fn files_at(endpoint: u64) -> Result<Files<KernelLink>, FsError> {
     let messages = match THREAD_MESSAGES.get() {
         0 => MESSAGES.load(Ordering::Relaxed),
         own => own,

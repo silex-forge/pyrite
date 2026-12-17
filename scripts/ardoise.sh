@@ -68,3 +68,9 @@ CARGO_TARGET_DIR="$root/target/ardoise-services" \
     cargo build --manifest-path "$copy/services/Cargo.toml" --locked --release \
     --target x86_64-unknown-none -p ardoised
 echo "ardoised : target/ardoise-services/x86_64-unknown-none/release/ardoised"
+# Le service de la chaîne de Pyrite, construit de même contre ces crates.
+CARGO_TARGET_DIR="$root/target/pyrite-services" \
+    CARGO_ENCODED_RUSTFLAGS="-C${sep}relocation-model=pie${sep}-C${sep}link-arg=-zseparate-loadable-segments" \
+    cargo build --manifest-path services/pyrite-toolchaind/Cargo.toml --locked --release \
+    --target x86_64-unknown-none
+echo "pyrite-toolchaind : target/pyrite-services/x86_64-unknown-none/release/pyrite-toolchaind"

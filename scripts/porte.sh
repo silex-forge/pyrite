@@ -74,6 +74,15 @@ RUSTDOCFLAGS="-D warnings" RUSTC_BOOTSTRAP=1 CARGO_TARGET_DIR="$root/target/clip
     --target toolchain/x86_64-unknown-silex.json \
     -Zbuild-std=core,alloc -Zjson-target-spec
 
+step "service de la chaîne (pyrite-toolchaind, cible x86_64-unknown-none)"
+scripts/ardoise.sh --build
+cargo fmt --manifest-path services/pyrite-toolchaind/Cargo.toml --check
+sep=$'\x1f'
+CARGO_TARGET_DIR="$root/target/pyrite-services" \
+    CARGO_ENCODED_RUSTFLAGS="-C${sep}relocation-model=pie${sep}-C${sep}link-arg=-zseparate-loadable-segments" \
+    cargo clippy --manifest-path services/pyrite-toolchaind/Cargo.toml --locked --release \
+    --target x86_64-unknown-none -- -D warnings
+
 step "cible"
 scripts/cible.sh
 

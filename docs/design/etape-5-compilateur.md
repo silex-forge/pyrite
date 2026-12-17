@@ -403,10 +403,46 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   cible calculée par Cranelift) ; `rustc --crate-type lib /Bienvenue.txt`
   : le fichier est lu par `std::fs` au service d'Ardoise, analysé et
   refusé avec le diagnostic attendu (ligne, colonne, extrait).
-- **Pas encore** : compiler un programme sur Silex. Il y faut la `std` de
-  la cible lisible sous `/toolchain` (espace de noms d'Ardoise 0.16.0),
-  l'écriture de fichiers par `std::fs` (objets, `rlib`) et un éditeur de
-  liens sur Silex (`wild`) — les versions suivantes.
+- **Pas encore** (0.8.0) : compiler un programme sur Silex — fait en
+  0.10.0 (11.3), l'écriture de fichiers étant venue en 0.9.0.
+
+### 11.3 Compiler sous Silex : `/toolchain` (0.10.0)
+
+- **Le choix** : la `std` de la cible et `rustc` lui-même sont dans un
+  **volume Ardoise fabriqué sur l'hôte** (`scripts/toolchain-image.sh` :
+  `toolchain/bin/rustc`, `toolchain/lib/rustlib/x86_64-unknown-silex/lib`,
+  seulement les `rlib` et `rmeta` que nomme le relevé de `x.py` ;
+  identifiant et date fixes ; 189 Mio), servi **en lecture seule** par
+  `pyrite-toolchaind` (`services/`, un service `no_std` de Pyrite au-dessus
+  d'`ardoise-serve` et d'`ardoise-boucle`), et **monté sous `/toolchain`**
+  dans l'espace de noms du programme (Basalte 0.13.0, `spawn_in` ;
+  `CommandExt::mount`). Plus simple qu'un service de plus dans Ardoise
+  (que Pyrite ne modifie pas) et sûr : le volume est lu en place dans les
+  pages de l'image de démarrage projetées en lecture seule, le
+  périphérique se dit non durable et `ardoise-core` monte alors le
+  volume en lecture seule ; le dossier `toolchain` est de plus donné en
+  lecture seule. Le scénario vérifie qu'y écrire est refusé.
+- **Le volume voyage dans l'exécutable du service** (section
+  `.pyrite_volume`, que le chargeur ne charge pas, ajoutée par `objcopy`) :
+  l'image de démarrage de Basalte n'accepte que des exécutables (demande
+  amont A25).
+- **`rustc` est lu au volume** (`Command::new("/toolchain/bin/rustc")`) :
+  une capacité `boot-image` ne se transmet pas (`+give` n'est permis
+  qu'à `log` et `endpoint:`), un programme lancé par un autre ne voit
+  donc pas l'image de démarrage. Lire 79 Mio puis 110 Mio de `rmeta` par
+  messages de 256 octets coûte l'essentiel des 33 à 37 s (avec KVM ; 169 à 185 s
+  sans) : des images partagées en lecture seule (A1) l'éviteraient.
+- **Preuve** (scénario `rustc-silex`, suite) : `exemples/compilation`,
+  lancé avec `/toolchain` monté, trouve `libstd-*.rlib`, se voit refuser
+  l'écriture sous `/toolchain`, écrit `/bonjour.rs` sur le volume
+  d'Ardoise, lance `rustc --edition 2024 --emit obj -o /bonjour.o
+  /bonjour.rs` par `std::process::Command` (quota de 640 Mio, machine de
+  1,5 Gio) et vérifie l'objet : ELF relocatable x86-64 qui définit
+  `main`. Avec et sans KVM. Rouge vu d'abord : le `rustc` de 0.9.0, dont
+  la `std` ignorait l'espace de noms, ne trouvait pas `std`
+  (`E0463`).
+- **Pas encore** : l'éditeur de liens sur Silex (`wild`), l'exécutable,
+  le lancer — la version suivante.
 
 ## 12. Laissé aux plans
 
