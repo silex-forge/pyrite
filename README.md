@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.11.0 — bonjour, compilé sous Silex.** Un programme Rust
+**État : 0.11.1 — bonjour, compilé sous Silex.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -76,7 +76,7 @@ lance et il écrit `bonjour`. Compiler et lier prend 38 à 39 s avec KVM, 194 s 
 ## Construire et essayer
 
 Prérequis : la chaîne Rust épinglée (`rust-toolchain.toml`, avec
-`rust-src`), la *nightly* de Miri (`nightly-2026-12-06`, composant
+`rust-src` et la cible `x86_64-unknown-none`), la *nightly* de Miri (`nightly-2026-12-06`, composant
 `miri`), `qemu-system-x86_64`, OVMF, `readelf`, et les dépôts frères
 `basalte`, `galet`, `ardoise` et `quartz` à côté de celui-ci (sinon
 leurs dépôts publics) ;

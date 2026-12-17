@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1 — 2026-12-17 · « La cible du service en CI »
+
+- La CI de 0.11.0 échouait à l'étape du service de la chaîne : `error[E0463]: can't find crate for core`, la cible `x86_64-unknown-none` de `pyrite-toolchaind` n'étant pas installée (elle l'était sur la machine de développement). `rust-toolchain.toml` la liste désormais (`targets`), et `rustup toolchain install` de la CI la pose. Échec reproduit avec un `RUSTUP_HOME` neuf, puis porte complète verte dans ce même environnement neuf (chaîne épinglée et nightly de Miri installées comme en CI).
+
 ## 0.11.0 — 2026-12-17 · « Bonjour, compilé sous Silex »
 
 Le premier programme compilé, lié et lancé sous Silex : `rustc bonjour.rs` produit un exécutable sur le volume d'Ardoise, qui écrit `bonjour`.

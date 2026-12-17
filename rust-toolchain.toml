@@ -1,7 +1,9 @@
 # Chaîne stable épinglée de Pyrite, la même que les projets frères.
 # `rust-src` fournit les sources de `library/` que la série de correctifs
-# (toolchain/patches/) corrige pour la cible Silex.
+# (toolchain/patches/) corrige pour la cible Silex. La cible
+# `x86_64-unknown-none` sert au service `pyrite-toolchaind` (services/).
 [toolchain]
 channel = "1.96.0"
 components = ["rustfmt", "clippy", "rust-src"]
+targets = ["x86_64-unknown-none"]
 profile = "minimal"
