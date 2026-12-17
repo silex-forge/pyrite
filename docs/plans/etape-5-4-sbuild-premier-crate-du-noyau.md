@@ -23,6 +23,21 @@ tâches 2 à 4 (`build.rs` en bac à sable, `-j`, verrou, `vendor/`,
 ni `cap`, ni leurs dépendances n'ont d'assembleur : le trampoline 16
 bits de `silex-as` attend le noyau entier (5.6).
 
+**État (0.15.0)** : `kernel-crate-on-silex` fait (conception 11.8) :
+`core` et `alloc` de `x86_64-unknown-none` sous `/toolchain`, `sbuild`
+lancé sous Silex construit `frame-alloc` et `cap` avec leurs dépendances
+(douze bibliothèques) par le `rustc` de Silex, `.rlib` identiques à
+l'octet à celles du `rustc` de l'hôte avec Cranelift (comparées octet à
+octet, ce qui vaut la somme SHA-256), seconde passe sans rien refaire ;
+avec et sans KVM. Écarts : la référence n'est pas le `rustc` de l'étape 1
+(lié statiquement, il ne charge pas le moteur Cranelift) mais
+`toolchain/rustc-hote`, mêmes sources et mêmes options de session ; les
+essais de logique de `frame-alloc` et `cap` ne sont pas lancés sous
+Silex : `scripts/essais.sh` les construit avec `-Zbuild-std`, et
+`basalte-arch` y voit deux `core` (E0152) ; reporté. Les images
+projetées de Basalte v0.17.0 ne servent pas encore (lancement de
+`rustc` sans copie : version suivante).
+
 **Preuves**
 
 | Scénario | Critère |

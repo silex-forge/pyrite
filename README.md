@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.14.2 — `sbuild` sur l'hôte.** Un programme Rust
+**État : 0.15.0 — un crate du noyau construit sous Silex.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -103,8 +103,13 @@ construction qui remplacera `cargo` sous Silex : il lit le plan de
 `.cargo/config.toml`, résout les fonctionnalités et lance `rustc` avec
 les mêmes arguments que `cargo build -v` — vérifié sur les 24
 bibliothèques `no_std` de Basalte — et ne refait que ce dont le contenu
-a changé. Il tourne sur l'hôte ; construit pour Silex, il n'y est pas
-encore lancé.
+a changé. Depuis 0.15.0, il tourne aussi sous Silex : lancé dans une
+copie de l'espace de travail de Basalte, il y construit pour
+`x86_64-unknown-none` `basalte-frame-alloc` et `basalte-cap` avec leurs
+dépendances (douze bibliothèques, 493 s avec KVM, 40 min sans) par le `rustc` de
+Silex, et chaque `.rlib` est identique à l'octet à celle que le `rustc`
+de l'hôte avec le même moteur (`toolchain/rustc-hote`) fait sur l'hôte
+(scénario `kernel-crate-on-silex`).
 
 ## Construire et essayer
 
@@ -136,6 +141,7 @@ de Pyrite demande en plus `cmake`, `ninja`, un compilateur C++ et
 | `scripts/porte.sh` | porte de qualité complète (format, clippy, essais, Miri, cible, scénarios et essais Rust sous Silex avec et sans KVM) |
 | `scripts/chaine.sh [--pose \| --rustc \| --essais]` | la chaîne de Pyrite : archive de sources 1.96.0 vérifiée et corrigée sous `target/chaine`, `x.py build` de `library` (hôte et Silex) et de `cargo`, liée à rustup sous le nom `pyrite` ; avec `--rustc`, `rustc` pour Silex (Cranelift, statique) dans `target/chaine/rustc-silex/bin/rustc` ; avec `--essais`, `x.py test library/std` sous Silex |
 | `scripts/scenario-rustc.sh [--sans-kvm]` | scénario `rustc-silex` : le `rustc` pour Silex sous QEMU (`-vV`, `--print cfg`, analyse d'un fichier lu au service d'Ardoise), puis `exemples/compilation` qui écrit `/bonjour.rs`, le fait compiler et lier par `/toolchain/bin/rustc` et `/toolchain/bin/wild`, et lance `/bonjour` ; puis une macro procédurale maison et la crate qui la dérive, les macros qui paniquent, bouclent, lisent des fichiers ou bavardent, et une crate avec `asm!` et `global_asm!` assemblés par `/toolchain/bin/silex-as` |
+| `scripts/scenario-noyau.sh [--sans-kvm]` | scénario `kernel-crate-on-silex` : `exemples/noyau` lance `/toolchain/bin/sbuild` sous Silex, qui construit `basalte-frame-alloc` et `basalte-cap` (douze bibliothèques pour `x86_64-unknown-none`) ; chaque `.rlib` comparée à l'octet à celle du `rustc` de l'hôte avec Cranelift (`target/chaine/rustc-hote`), puis une seconde passe qui ne refait rien |
 | `scripts/toolchain-image.sh` | volume Ardoise de la chaîne sous Silex (`target/chaine/toolchain.img`) : `toolchain/bin/rustc`, `toolchain/bin/wild` et `toolchain/bin/silex-as` (construits ici) et la `std` de la cible, servi en lecture seule par `pyrite-toolchaind` (`services/`) ; `PYRITE_TOOLCHAIN=1 scripts/silex-run.sh …` le monte sous `/toolchain` |
 | `PYRITE_CHAINE=1 scripts/std.sh …` | la même chose que `scripts/std.sh`, par la chaîne de Pyrite (`cargo +pyrite`, cible intégrée, sans `RUSTC_BOOTSTRAP`) ; vaut aussi pour `scenario.sh`, `essais.sh`, `essais-tous.sh`, `cible.sh` |
 | `scripts/porte-chaine.sh` | porte de la chaîne (locale) : chaîne à jour, cible intégrée, exemples, scénarios avec et sans KVM, essais Rust et essais de `std` par `x.py`, avec la chaîne ; `rustc` pour Silex (statique, sans LLVM, scénario `rustc-silex` avec et sans KVM) |
@@ -221,7 +227,7 @@ accorde au lanceur d'essais un journal de 8 Kio/s (A23).
 | [5.1](docs/plans/etape-5-1-rustc-construit-sur-l-hote.md) | 0.7.0, 0.8.0, 0.10.0, suite | `rustc` pour Silex construit sur l'hôte ; décisions mesurées (0.7.0 : la chaîne croisée par `x.py`, livré ; 0.8.0 : `rustc` statique avec Cranelift qui tourne sur Silex, livré ; 0.10.0 : `rustc` compile en objet sous Silex, `/toolchain` monté, livré ; 0.11.0 : `wild` lie sous Silex les programmes de l'espace utilisateur, livré ; `wild` pour le noyau, `silex-pe`, rapport à suivre) |
 | [5.2](docs/plans/etape-5-2-hello-world-sur-silex.md) | 0.11.0 | « hello world » compilé sur Silex (livré : `bonjour` compilé, lié et lancé sous Silex ; fermé en 0.11.2, reproductibilité et essais `tests/ui` reportés à 5.7 et 5.6) |
 | [5.3](docs/plans/etape-5-3-macros-assembleur-edit.md) | 0.12.0, 0.13.0, suite | macros procédurales en processus (livré en 0.12.0), macro sans capacité et assembleur `silex-as` (livrés en 0.13.0), éditeur `edit` (attend le terminal) |
-| [5.4](docs/plans/etape-5-4-sbuild-premier-crate-du-noyau.md) | 0.14.0, suite | `sbuild` sur l'hôte (livré en 0.14.0) ; premier crate `no_std` du noyau construit sur Silex (0.15.0) ; `build.rs`, `-j`, verrou (0.16.0) |
+| [5.4](docs/plans/etape-5-4-sbuild-premier-crate-du-noyau.md) | 0.14.0, suite | `sbuild` sur l'hôte (livré en 0.14.0) ; premier crate `no_std` du noyau construit sur Silex (livré en 0.15.0) ; `build.rs`, `-j`, verrou (0.16.0) |
 | [5.5](docs/plans/etape-5-5-xtask-espace-utilisateur.md) | 0.11.0 | `xtask` sur Silex ; tout l'espace utilisateur |
 | [5.6](docs/plans/etape-5-6-silex-construit-silex.md) | 0.12.0 | le noyau et le chargeur : Silex construit Silex |
 | [5.7](docs/plans/etape-5-7-reproductibilite-llvm-cranelift.md) | 0.13.0 | image de preuve identique au bit près ; LLVM contre Cranelift |

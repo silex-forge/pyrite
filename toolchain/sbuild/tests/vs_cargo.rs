@@ -186,6 +186,8 @@ fn make_plan(ws: &Path, file: &Path) {
 fn sbuild(ws: &Path, plan: &Path, target_dir: &Path, extra: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_sbuild"))
         .current_dir(ws)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .args(["build", "--target", TARGET, "--plan"])
         .arg(plan)
         .arg("--target-dir")

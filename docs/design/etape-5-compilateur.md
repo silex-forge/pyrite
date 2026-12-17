@@ -672,6 +672,51 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   (`frame-alloc`, `cap` et leurs dépendances) n'ont pas d'assembleur ;
   seul `kernel/src/smp.rs` emploie `.code16` et `.org`, au jalon 5.6.
 
+### 11.8 Un crate du noyau construit sous Silex (0.15.0)
+
+- **`core` et `alloc` de `x86_64-unknown-none`** : `x.py build --stage 1
+  library` construit aussi la cible du noyau (`core`, `alloc`,
+  `compiler_builtins`) ; `scripts/toolchain-image.sh` les range sous
+  `/toolchain/lib/rustlib/x86_64-unknown-none/lib` d'après le relevé de
+  `x.py`.
+- **`sbuild` sous Silex** : `/toolchain/bin/sbuild`, lancé par
+  `exemples/noyau` dans une copie de l'espace de travail de Basalte
+  (`/toolchain/essais/basalte` : `Cargo.toml`, verrou, `.cargo`, `lib/`,
+  et le plan fait sur l'hôte). Il construit `basalte-frame-alloc` et
+  `basalte-cap` avec leurs dépendances (douze bibliothèques) par
+  `/toolchain/bin/rustc`, chacun sous son quota, et ne refait rien la
+  seconde fois. `RUSTFLAGS` et `CARGO_ENCODED_RUSTFLAGS` remplacent les
+  `rustflags` de `.cargo/config.toml`, comme pour cargo.
+- **Mêmes octets que l'hôte** : la référence est faite sur l'hôte par
+  `sbuild` avec un `rustc` de l'hôte qui a le même moteur que celui de
+  Silex. Le `rustc` de l'étape 1 ne convient pas : lié statiquement, il
+  ne peut pas charger le moteur Cranelift en bibliothèque dynamique
+  (seconde copie de `librustc_driver`, « cannot allocate memory in static
+  TLS block »). `toolchain/rustc-hote/main.rs` (trente lignes) lie la
+  `rlib` de Cranelift de l'étape 1 au pilote de l'étape 1 et la donne à
+  `rustc_interface` (`Config::make_codegen_backend`), comme le programme
+  d'entrée du `rustc` de Silex (11.2) ; `scripts/chaine.sh --rustc` le
+  construit (`target/chaine/rustc-hote`). Il règle les options de session
+  comme `rustc_driver::main`, que le `rustc` de Silex appelle :
+  `trimmed_def_paths`, suivie par le hachage de la crate (sans elle, même
+  une crate vide `no_core` diffère). Les deux côtés passent
+  `-Zcodegen-backend=cranelift` (suivi aussi) et
+  `--remap-path-prefix=<racine>=/basalte`. Sa racine n'a que les
+  bibliothèques de `x86_64-unknown-none`, comme `/toolchain` : sans
+  `lib/rustlib/src`, `rustc` laisse `/rustc/<révision>` aux chemins de
+  `core` (messages de panique du code de `core` copié dans la crate) au
+  lieu de les rendre aux sources de l'hôte. Sur l'hôte, deux racines et
+  deux dossiers de construction différents donnent les mêmes octets.
+- **Le numéro de Cranelift** (`.comment` des objets : « with cranelift
+  0.130.0 ») prenait la révision du dépôt git qui entoure l'arbre de la
+  chaîne, celui de Pyrite, pour l'hôte seulement : `scripts/chaine.sh`
+  cache désormais git à toute la construction (`GIT_CEILING_DIRECTORIES`)
+  et refait une construction qui porte une révision.
+- **Images projetées de Basalte (v0.17.0)** : pas encore employées. Lancer
+  `rustc` sans copie demande que `std::process::Command` et
+  `pyrite-toolchaind` passent par `Loader::spawn_from` ; ce sera une
+  version suivante.
+
 ## 12. Laissé aux plans
 
 - Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.

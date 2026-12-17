@@ -23,7 +23,9 @@ build-config = { LLVM_APPEND_VC_REV = "OFF" }
 
 [build]
 host = ["x86_64-unknown-linux-gnu"]
-target = ["x86_64-unknown-linux-gnu", "x86_64-unknown-silex"]
+# `x86_64-unknown-none` : `core` et `alloc` du noyau, pour compiler ses
+# bibliothèques sous Silex (jalon 5.4).
+target = ["x86_64-unknown-linux-gnu", "x86_64-unknown-silex", "x86_64-unknown-none"]
 # rustc, std des deux cibles, cargo et rust-lld (l'éditeur de liens de la
 # cible Silex) ; ni documentation ni autres outils.
 extended = true
@@ -54,6 +56,10 @@ deny-warnings = true
 # Silex seul) referait tout le compilateur de l'étape 1, puis la
 # construction suivante encore.
 default-linker-linux-override = "self-contained-lld-cc"
+# Cranelift aussi pour l'hôte (LLVM reste le moteur par défaut) : sa
+# `rlib` sert au `rustc` de l'hôte avec Cranelift (toolchain/rustc-hote),
+# qui fait les mêmes octets que celui de Silex (jalon 5.4).
+codegen-backends = ["llvm", "cranelift"]
 
 [target.x86_64-unknown-silex]
 # Essais de `x.py test` pour la cible : sous QEMU par l'exécuteur de

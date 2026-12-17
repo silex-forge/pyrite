@@ -110,7 +110,7 @@ fn build(o: &Options) -> Result<(), String> {
     let act = features::resolve(&plan, &requests)?;
     let root_manifest = manifest::read(&root.join("Cargo.toml"))?;
     let profile = manifest::profile(&root_manifest, o.release)?;
-    let rustflags = manifest::rustflags(&root, target)?;
+    let rustflags = manifest::rustflags_from(&root, target, |k| std::env::var(k).ok())?;
     let target_dir = o.target_dir.clone().unwrap_or_else(|| root.join("target"));
     let graph = units::graph(
         &plan,

@@ -6,7 +6,7 @@
 # symbole indéfini, aucun chemin de la machine de construction.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for elf in target/exemples/x86_64-unknown-silex/release/{std-{hello,panique,fs,fils,pile,unwind,process,enfant,compilation},pyrite-lanceur,silex-as,sbuild}; do
+for elf in target/exemples/x86_64-unknown-silex/release/{std-{hello,panique,fs,fils,pile,unwind,process,enfant,compilation,noyau},pyrite-lanceur,silex-as,sbuild}; do
     header="$(readelf -hW "$elf")"
     segments="$(readelf -lW "$elf")"
     undefined="$(readelf -sW "$elf" | awk '$7 == "UND" && $8 != ""')"

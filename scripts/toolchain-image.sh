@@ -36,8 +36,10 @@ rustc_silex=target/chaine/rustc-silex/bin/rustc
 scripts/crates.sh >/dev/null
 scripts/std.sh toolchain/wild >/dev/null
 scripts/std.sh toolchain/silex-as >/dev/null
+scripts/std.sh toolchain/sbuild >/dev/null
 wild=target/exemples/$target/release/wild
 assembler=target/exemples/$target/release/silex-as
+sbuild=target/exemples/$target/release/sbuild
 scripts/ardoise.sh
 CARGO_TARGET_DIR="$root/target/ardoise-hote" \
     cargo build -q --manifest-path target/ardoise/Cargo.toml --locked --release -p ardoise
@@ -55,6 +57,57 @@ mkdir -p "$tree/toolchain/bin"
 cp "$rustc_silex" "$tree/toolchain/bin/rustc"
 cp "$wild" "$tree/toolchain/bin/wild"
 cp "$assembler" "$tree/toolchain/bin/silex-as"
+cp "$sbuild" "$tree/toolchain/bin/sbuild"
+
+# `core` et `alloc` du noyau (`x86_64-unknown-none`), d'après le relevé de
+# `x.py`, qui ne les range pas dans la racine de l'étape 1 : copiés aussi
+# dans la racine du `rustc` de l'hôte avec Cranelift, qui fait les `.rlib`
+# attendues.
+none=x86_64-unknown-none
+built=target/chaine/src/build/x86_64-unknown-linux-gnu
+none_stamp="$built/stage1-std/$none/dist/.libstd-stamp"
+[[ -f "$none_stamp" ]] || {
+    echo "toolchain-image : $none_stamp absent (scripts/chaine.sh)" >&2
+    exit 2
+}
+none_dest="$tree/toolchain/lib/rustlib/$none/lib"
+none_host="target/chaine/rustc-hote/lib/rustlib/$none/lib"
+rm -rf "$none_host"
+mkdir -p "$none_dest" "$none_host"
+tr '\0' '\n' <"$none_stamp" | sed -n 's|^t||p' | grep -E '\.(rlib|rmeta)$' |
+    while read -r file; do cp "$file" "$none_dest/" && cp "$file" "$none_host/"; done
+compgen -G "$none_dest/libcore-*.rlib" >/dev/null || {
+    echo "toolchain-image : pas de libcore pour $none" >&2
+    exit 2
+}
+
+# `kernel-crate-on-silex` : l'espace de travail de Basalte (manifestes,
+# bibliothèques de lib/), son plan, et les `.rlib` de `basalte-frame-alloc`,
+# `basalte-cap` et de leurs dépendances faites sur l'hôte par le `rustc` de
+# l'hôte avec Cranelift (target/chaine/rustc-hote), racine renommée
+# `/basalte` des deux côtés.
+essais="$tree/toolchain/essais"
+basalte="$essais/basalte"
+mkdir -p "$basalte/.cargo" "$essais/attendu"
+cp target/basalte/Cargo.toml target/basalte/Cargo.lock "$basalte/"
+cp target/basalte/.cargo/config.toml "$basalte/.cargo/"
+cp -r target/basalte/lib "$basalte/lib"
+CARGO_TARGET_DIR="$root/target/sbuild-hote" \
+    cargo build -q --manifest-path toolchain/sbuild/Cargo.toml --locked --release
+(cd target/basalte && "$root/target/sbuild-hote/release/sbuild" plan --target "$none") >"$basalte/sbuild-plan.json"
+host_rustc="$root/target/chaine/rustc-hote/bin/rustc"
+[[ -x "$host_rustc" ]] || {
+    echo "toolchain-image : $host_rustc absent (scripts/chaine.sh --rustc)" >&2
+    exit 2
+}
+host_build="$root/target/chaine/noyau-hote"
+rm -rf "$host_build"
+(cd "$basalte" && RUSTC_BOOTSTRAP=1 \
+    RUSTFLAGS="-C relocation-model=static -Zcodegen-backend=cranelift --remap-path-prefix=$PWD=/basalte" \
+    "$root/target/sbuild-hote/release/sbuild" build --target "$none" --release \
+    -p basalte-frame-alloc -p basalte-cap --plan sbuild-plan.json \
+    --target-dir "$host_build" --rustc "$host_rustc" >/dev/null)
+cp "$host_build/$none/release/deps/"*.rlib "$essais/attendu/"
 out="target/chaine/toolchain.img"
 rm -f "$out"
 # Taille : les fichiers en blocs de 4 Kio, un huitième de plus pour les
@@ -63,4 +116,4 @@ rm -f "$out"
 blocks=$(($(du -s --block-size=4096 "$tree" | cut -f1) * 9 / 8 + 1024))
 target/ardoise-hote/release/ardoise mkfs "$tree" "$out" --blocks "$blocks" \
     --uuid 70797269746574746f6f6c636861696e --time 0 >/dev/null
-echo "toolchain-image : $out ($(du -h "$out" | cut -f1), $(ls "$dest" | wc -l) bibliothèques, bin/rustc, bin/wild et bin/silex-as)"
+echo "toolchain-image : $out ($(du -h "$out" | cut -f1), $(ls "$dest" | wc -l) bibliothèques, bin/rustc, bin/wild, bin/silex-as et bin/sbuild, $(ls "$essais/attendu" | wc -l) bibliothèques du noyau attendues)"

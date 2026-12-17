@@ -22,7 +22,9 @@
 #    Cranelift, en `rlib` (Silex n'a pas de bibliothèque dynamique), sans
 #    LLVM ; puis liés en un seul exécutable statique avec le programme
 #    d'entrée toolchain/rustc-silex/main.rs : target/chaine/rustc-silex/bin/
-#    rustc, sans symboles (rustc-symboles à côté, avec).
+#    rustc, sans symboles (rustc-symboles à côté, avec) ; puis le `rustc` de
+#    l'hôte avec Cranelift (toolchain/rustc-hote), target/chaine/rustc-hote,
+#    qui fait sur l'hôte les octets que le `rustc` de Silex fait.
 # 4. avec --essais : `x.py test library/std` pour Silex, les essais
 #    unitaires de `std` (src/) et ceux de std/tests, puis ceux de
 #    `proc_macro` (le protocole des macros lancées à part), chaque exécutable
@@ -130,8 +132,19 @@ RUSTFLAGS_NOT_BOOTSTRAP="--remap-path-prefix=$root/crates=/pyrite/crates"
 RUSTFLAGS_NOT_BOOTSTRAP+=" --remap-path-prefix=$root/target/basalte=/basalte"
 RUSTFLAGS_NOT_BOOTSTRAP+=" --remap-path-prefix=$root/target/ardoise=/ardoise"
 export RUSTFLAGS_NOT_BOOTSTRAP
+# Le numéro de version de Cranelift prend la révision du dépôt git qui
+# l'entoure : l'arbre est sous celui de Pyrite, que git ne doit pas voir
+# (même binaire à chaque révision de Pyrite ; le `.comment` des objets
+# du `rustc` de l'hôte avec Cranelift égal à celui du `rustc` de Silex).
+export GIT_CEILING_DIRECTORIES="$tree"
+# Une construction faite avant (révision dans le numéro) est refaite :
+# cargo ne relance pas le script de construction pour une variable.
+for version in build/x86_64-unknown-linux-gnu/stage*-codegen/*/release/build/cranelift-codegen-*/out/version.rs; do
+    [[ -f "$version" ]] && grep -q 'VERSION: &str = "[0-9.]*-' "$version" &&
+        rm -rf "${version%%/release/*}"
+done
 python3 x.py build --stage 1 library -j "$jobs" \
-    --target x86_64-unknown-linux-gnu,x86_64-unknown-silex
+    --target x86_64-unknown-linux-gnu,x86_64-unknown-silex,x86_64-unknown-none
 python3 x.py build --stage 1 cargo -j "$jobs"
 stage="$tree/build/x86_64-unknown-linux-gnu/stage1"
 cp "$tree/build/x86_64-unknown-linux-gnu/stage1-tools-bin/cargo" "$stage/bin/cargo"
@@ -139,10 +152,7 @@ rustup toolchain link pyrite "$stage"
 rustup run pyrite rustc -vV
 
 if [[ "${1:-}" == "--rustc" ]]; then
-    # Le numéro de version de Cranelift prend la révision du dépôt git qui
-    # l'entoure : l'arbre est sous celui de Pyrite, que git ne doit pas
-    # voir (même binaire à chaque révision de Pyrite).
-    GIT_CEILING_DIRECTORIES="$tree" python3 x.py build --stage 2 \
+    python3 x.py build --stage 2 \
         rustc_codegen_cranelift -j "$jobs" \
         --host x86_64-unknown-silex --target x86_64-unknown-silex
     built="$tree/build/x86_64-unknown-linux-gnu"
@@ -167,6 +177,27 @@ if [[ "${1:-}" == "--rustc" ]]; then
     # vérifications (aucun symbole de LLVM, scripts/porte-chaine.sh).
     strip -o "$work/rustc-silex/bin/rustc" "$work/rustc-silex/rustc-symboles"
     ls -l "$work/rustc-silex/bin/rustc"
+
+    # Le `rustc` de l'hôte avec Cranelift (toolchain/rustc-hote/main.rs) :
+    # le pilote et le moteur de l'étape 1, compilés par l'étape 0, liés par
+    # elle.
+    stage0="$built/stage0"
+    rdeps="$built/stage1-rustc/x86_64-unknown-linux-gnu/release/deps"
+    codegen="$built/stage1-codegen/x86_64-unknown-linux-gnu/release"
+    # Sa racine n'a que les bibliothèques de `x86_64-unknown-none`
+    # (scripts/toolchain-image.sh), comme `/toolchain` : sans
+    # `lib/rustlib/src`, les chemins de `core` restent `/rustc/<révision>`
+    # dans les messages de panique, comme sous Silex.
+    rm -rf "$work/rustc-hote"
+    mkdir -p "$work/rustc-hote/bin" "$work/rustc-hote/lib/rustlib"
+    RUSTC_BOOTSTRAP=1 "$stage0/bin/rustc" --edition 2024 --crate-type bin \
+        --crate-name rustc --sysroot "$built/stage0-sysroot" -C opt-level=2 \
+        -L "dependency=$rdeps" -L "dependency=$codegen/deps" \
+        --extern "rustc_driver=$(newest "$rdeps" rustc_driver)" \
+        --extern "rustc_interface=$(newest "$rdeps" rustc_interface)" \
+        --extern "rustc_codegen_cranelift=$codegen/librustc_codegen_cranelift.rlib" \
+        "$root/toolchain/rustc-hote/main.rs" -o "$work/rustc-hote/bin/rustc"
+    "$work/rustc-hote/bin/rustc" -vV | sed -n 1p
     exit 0
 fi
 [[ "${1:-}" == "--essais" ]] || exit 0

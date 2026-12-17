@@ -1,7 +1,7 @@
 [package]
 name = "std-enfant"
 description = "Enfant lancé par std-process : arguments, environnement, dossier, tuyaux, faute et débordement, construit pour x86_64-unknown-silex"
-version = "0.14.2"
+version = "0.15.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

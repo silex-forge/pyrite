@@ -178,6 +178,32 @@ pub fn profile(root: &Table, release: bool) -> Result<Profile, String> {
     Ok(p)
 }
 
+/// Les options de `rustc` ajoutées à chaque unité, comme cargo : celles de
+/// `CARGO_ENCODED_RUSTFLAGS` (séparées par 0x1f), sinon de `RUSTFLAGS`
+/// (séparées par des blancs), sinon de `.cargo/config.toml`. `env` lit
+/// une variable d'environnement.
+///
+/// # Errors
+///
+/// Fichier mal formé.
+pub fn rustflags_from(
+    root: &Path,
+    target: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<String>, String> {
+    if let Some(encoded) = env("CARGO_ENCODED_RUSTFLAGS") {
+        return Ok(encoded
+            .split('\x1f')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect());
+    }
+    if let Some(flags) = env("RUSTFLAGS") {
+        return Ok(flags.split_whitespace().map(str::to_owned).collect());
+    }
+    rustflags(root, target)
+}
+
 /// Les options de `rustc` de `.cargo/config.toml` à la racine `root` pour
 /// la cible `target`.
 ///
@@ -242,6 +268,35 @@ mod tests {
         assert_eq!(own, ["--forbid=unsafe_code"]);
         assert!(lint_flags(&t(""), &root).unwrap().is_empty());
         assert!(lint_flags(&t("[lints.rust]\nx = \"loud\""), &root).is_err());
+    }
+
+    #[test]
+    fn rustflags_de_l_environnement() {
+        let nowhere = Path::new("/nulle/part");
+        let env = |vars: &'static [(&'static str, &'static str)]| {
+            move |k: &str| {
+                vars.iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        assert!(rustflags_from(nowhere, "t", env(&[])).unwrap().is_empty());
+        assert_eq!(
+            rustflags_from(nowhere, "t", env(&[("RUSTFLAGS", " -C  a=b --cfg x ")])).unwrap(),
+            ["-C", "a=b", "--cfg", "x"]
+        );
+        assert_eq!(
+            rustflags_from(
+                nowhere,
+                "t",
+                env(&[
+                    ("RUSTFLAGS", "-C x"),
+                    ("CARGO_ENCODED_RUSTFLAGS", "--cfg\x1fa b")
+                ])
+            )
+            .unwrap(),
+            ["--cfg", "a b"]
+        );
     }
 
     #[test]

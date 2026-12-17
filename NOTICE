@@ -58,5 +58,11 @@ Apache-2.0, les auteurs de Silex, pris à son tag publié) ; ces crates et
 leurs dépendances (licences MIT ou Apache-2.0) sont prises à la version
 de `toolchain/sbuild/Cargo.lock`, non copiées dans ce dépôt.
 
+Le scénario `kernel-crate-on-silex` copie dans l'image de la chaîne
+(`/toolchain/essais/basalte`) les manifestes et les bibliothèques `lib/`
+de Basalte (MIT OR Apache-2.0, les auteurs de Silex), à la révision
+épinglée ; `toolchain/rustc-hote` lie le pilote et le moteur Cranelift
+de la chaîne (MIT OR Apache-2.0), construits par elle.
+
 Les autres projets tiers cités (rustc_codegen_cranelift, Motor OS…) le
 sont par référence, sans copie de leur code.

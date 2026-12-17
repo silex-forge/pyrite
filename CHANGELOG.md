@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.15.0 — 2026-12-17 · « Un crate du noyau construit sous Silex »
+
+Jalon 5.4, deuxième version : `sbuild` tourne sous Silex et y construit deux bibliothèques du noyau Basalte, octet pour octet comme sur l'hôte.
+
+- **`core` et `alloc` de `x86_64-unknown-none`** construits par la chaîne (`x.py build --stage 1 library`, cible ajoutée) et rangés sous `/toolchain/lib/rustlib/x86_64-unknown-none/lib` d'après le relevé de `x.py`.
+- **`sbuild` sous Silex** : `/toolchain/bin/sbuild`, lancé par `exemples/noyau` dans une copie de l'espace de travail de Basalte (`/toolchain/essais/basalte`, plan fait sur l'hôte), construit `basalte-frame-alloc` et `basalte-cap` avec leurs dépendances (douze bibliothèques) par `/toolchain/bin/rustc`, chacun sous son quota ; la seconde passe ne refait rien. `RUSTFLAGS` et `CARGO_ENCODED_RUSTFLAGS` remplacent les `rustflags` de `.cargo/config.toml`, comme pour cargo (essai `rustflags_de_l_environnement`).
+- **Scénario `kernel-crate-on-silex`** (`scripts/scenario-noyau.sh`, dans la porte de la chaîne, avec et sans KVM) : chaque `.rlib` faite sous Silex est identique à l'octet à celle du `rustc` de l'hôte ; une différence est écrite en lignes courtes (position, 32 octets de chaque côté).
+- **`rustc` de l'hôte avec Cranelift** (`toolchain/rustc-hote/main.rs`, construit par `scripts/chaine.sh --rustc` dans `target/chaine/rustc-hote`) : le `rustc` de l'étape 1, lié statiquement, ne charge pas le moteur Cranelift en bibliothèque dynamique (« cannot allocate memory in static TLS block ») ; ce programme lie la `rlib` du moteur au pilote, comme le `rustc` de Silex.
+- **Trois écarts trouvés et supprimés** entre l'hôte et Silex : `trimmed_def_paths`, que `rustc_driver::main` pose et qui entre dans le hachage de la crate (même une crate vide `no_core` différait) ; la révision git de Pyrite dans le numéro de Cranelift (`.comment` des objets), prise pour l'hôte seulement (`GIT_CEILING_DIRECTORIES` posé pour toute la construction de la chaîne, construction marquée refaite) ; les sources de l'hôte rendues aux chemins de `core` dans les messages de panique, la racine de l'hôte ayant `lib/rustlib/src` (racine du `rustc` de l'hôte réduite aux bibliothèques de `x86_64-unknown-none`, comme `/toolchain`).
+- Mesures : avec KVM, douze bibliothèques en 479 à 493 s sous Silex, seconde passe en 16 s ; sans KVM, 2393 s (40 min) machine calme, 3494 s (58 min) machine chargée, seconde passe en 79 s. Délai du scénario : 1800 s avec KVM, 5400 s sans (3600 s ne suffisaient pas à la seconde passe sans KVM).
+- Pas encore : essais de logique de `frame-alloc` et `cap` sous Silex (`scripts/essais.sh` les construit avec `-Zbuild-std` et `basalte-arch` y voit deux `core`) ; images projetées de Basalte v0.17.0 pour lancer `rustc` sans copie (version suivante).
+- Conception (11.8), plan 5.4, NOTICE et README à jour.
+
 ## 0.14.2 — 2026-12-17 · « Sans couleur »
 
 - La CI de 0.14.1 échouait à `sbuild-vs-cargo` (`tests/vs_cargo.rs`) : côté cargo, aucune commande lue. La CI pose `CARGO_TERM_COLOR=always` ; `cargo build -v` glissait alors des séquences d'échappement devant `Running`, que l'essai ne reconnaissait plus, et la comparaison portait sur une liste vide. Reproduit avec `CARGO_TERM_COLOR=always` (même ligne en échec), puis avec un `CARGO_HOME` et un dossier de construction vides.
