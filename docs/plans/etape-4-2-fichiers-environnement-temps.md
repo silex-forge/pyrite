@@ -15,6 +15,17 @@ avec et sans KVM. **Pas encore** : écriture (`create`, `write`, `rename`,
 de 1 Mio, `Instant` entre fils (pas de fils avant 4.3), `read_dir` de
 70 000 entrées.
 
+**Livré en 0.9.0 (2026-12-17)** : l'écriture — `File::create`,
+`create_new`, `OpenOptions` (`write`, `append`, `create`, `create_new`,
+`truncate`), `write`, `set_len`, `sync_all`, `create_dir(_all)`,
+`remove_file`, `remove_dir(_all)`, `rename` (qui remplace : A5), `copy` —
+sur le même service (Ardoise 0.16.1), essayée sur l'hôte et sous Miri
+contre le vrai serveur d'Ardoise en mémoire, et scénario `std-fs`
+(créer, écrire sur plusieurs messages, ajouter, relire, renommer,
+copier, supprimer, dossiers, valider) avec et sans KVM. Restent :
+droits et dates posées (`Unsupported`), vérification hors ligne par
+`xtask disk ls`.
+
 **Prouve** : `std::fs` et `std::env` fonctionnent dans l'espace de noms du
 processus, sans racine globale ni fuite par `..`.
 

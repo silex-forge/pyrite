@@ -5,6 +5,8 @@
 //!   de cet exécutable (`objcopy --update-section`) : 4 octets de longueur
 //!   (petit-boutiste), puis les arguments séparés par un octet nul. Un
 //!   service lancé par `init` n'a pas d'autre moyen d'en recevoir.
+//! - Il crée `/tmp` sur le volume (le dossier temporaire de `std`, que
+//!   des essais emploient), s'il ne l'est pas déjà.
 //! - Il lance `test` (le programme essayé, dans l'image de démarrage) avec
 //!   ces arguments, lui transmet son journal et ses fichiers, et prend sa
 //!   sortie et son erreur par des tuyaux.
@@ -123,6 +125,10 @@ fn main() {
         at: Instant::now(),
     });
     let (quota, args) = quota_and_args(args());
+    // Le dossier temporaire de `std` (`env::temp_dir`), que les essais
+    // emploient : le volume ne le porte pas. Déjà là, ou pas de service de
+    // fichiers : rien à faire.
+    let _ = std::fs::create_dir("/tmp");
     let child = Command::new("test")
         .args(args)
         .quota(quota)

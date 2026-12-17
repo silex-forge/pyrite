@@ -17,7 +17,8 @@ ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `Stdio::piped()`) se construit sur l'hôte pour Silex et tourne sous QEMU
 dans une image de Basalte, avec et sans KVM, sur 1 ou 4 cœurs. Cette
 `std` écrit sur le journal du noyau, alloue, mesure le temps, dort,
-**lit** les fichiers du service de fichiers d'Ardoise qu'on lui donne,
+**lit et écrit** les fichiers du service de fichiers d'Ardoise qu'on lui
+donne (créer, écrire, renommer, copier, supprimer, dossiers),
 crée des fils (pile avec page de garde, variables locales natives)
 qu'elle synchronise sur les futex du noyau, déroule la pile sur une
 panique quand le programme est construit avec `panic = unwind`, dit
@@ -28,9 +29,9 @@ manifeste le permet (`+give`). `cargo test` d'une crate tourne sous
 Silex (`scripts/std.sh <crate> --test`), avec les mêmes issues que sur
 l'hôte, aux écarts écrits près (`essais/exclusions.txt`) : les essais
 de `core` (2 446), d'`alloc` (1 660), les essais d'intégration de `std`
-(458), ceux de `memchr`, `hashbrown`, `regex`, `regex-syntax`,
+(459), ceux de `memchr`, `hashbrown`, `regex`, `regex-syntax`,
 `serde_json`, `smallvec`, `either`, `fnv` et de Pyrite, avec KVM sur 1
-et 4 cœurs et sans KVM, quatre machines QEMU à la fois. Écrire des fichiers, l'espace de noms et
+et 4 cœurs et sans KVM, quatre machines QEMU à la fois. L'espace de noms et
 le réseau ne sont pas encore pris en charge (liste dans la
 [conception](docs/design/etape-4-bibliotheque-standard.md), 9.2).
 
@@ -163,7 +164,7 @@ accorde au lanceur d'essais un journal de 8 Kio/s (A23).
 | Jalon | Version | Contenu |
 |---|---|---|
 | [4.1](docs/plans/etape-4-1-cible-std-minimale.md) | 0.2.0 | cible `x86_64-unknown-silex`, `std` minimale (livré, voie légère) |
-| [4.2](docs/plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0 | fichiers, environnement, temps (livré en partie : temps, fichiers en lecture seule ; écriture et environnement à suivre) |
+| [4.2](docs/plans/etape-4-2-fichiers-environnement-temps.md) | 0.3.0, 0.9.0 | fichiers, environnement, temps (livré : temps, fichiers en lecture en 0.3.0, environnement en 0.5.0, écriture en 0.9.0) |
 | [4.3](docs/plans/etape-4-3-fils-synchronisation-deroulement-alea.md) | 0.4.0 | fils, synchronisation, déroulement, aléa (livré ; débordement de pile dit et `available_parallelism` depuis 0.5.0) |
 | [4.4](docs/plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | processus, tuyaux, `std::os::silex` (livré ; journal et fichiers transmis à l'enfant depuis 0.5.1 ; espace de noms après Ardoise 0.16.0) |
 | [4.5](docs/plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0, 0.6.1 | exécuteur de tests, tests de `std`, crates ordinaires (livré : `coretests`, `alloctests`, essais d'intégration de `std`, `memchr`, `hashbrown`, `regex`, `serde_json`… ; essais unitaires de `std` avec `x.py` depuis 0.7.0) |

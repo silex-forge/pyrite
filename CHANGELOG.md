@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 — 2026-12-17 · « Écrire des fichiers »
+
+Premier pas vers un « bonjour » compilé sous Silex : `rustc` devra y écrire ses objets et son exécutable.
+
+- **`std::fs` en écriture** sur le service de fichiers d'Ardoise : `File::create`, `create_new`, `OpenOptions` (`write`, `append`, `create`, `create_new`, `truncate`), `write` (par messages de 256 octets), `set_len`, `sync_all` et `sync_data` (validation du volume), `create_dir`, `create_dir_all`, `remove_file`, `remove_dir`, `remove_dir_all`, `rename` (remplace une cible de même genre : A5, fourni par Ardoise), `copy`, `fs::write`. Ce que le service accorde décide : un sous-arbre en lecture seule refuse toute écriture. Droits et dates posées restent `Unsupported` (Ardoise n'en a pas). Correctif de `library/` 0017 ; `silex_rt_std::fs` gagne `Access`, `open`, `write`, `set_len`, `make_dir`, `rename`, `remove_file`, `remove_dir`, `sync`.
+- **Essais contre le vrai service** : sur l'hôte et sous Miri, `silex_rt_std::fs` parle à `ardoise-serve` sur un volume Ardoise en mémoire (dépendances d'essai) : créer et relire sur plusieurs messages, vider, fixer la taille, `create_new`, dossiers, renommer, supprimer, valider, rien hors du sous-arbre, sous-arbre en lecture seule refusé.
+- **Scénario `std-fs`** : le programme écrit 1 000 octets, ajoute, relit, renomme, copie, supprime, crée et supprime une arborescence, valide le volume, avec et sans KVM. Rouge vu d'abord avec la `std` en lecture seule (`escape create: Unsupported instead of NotFound`).
+- **Ardoise 0.16.1** (`1594064`) épinglé : `ardoised` reçoit `receive+tag` dans les manifestes des scénarios et de l'exécuteur.
+- **Exécuteur** : le lanceur crée `/tmp` sur le volume avant de lancer l'essai ; l'essai `create_dir_all_bare` de `std/tests` n'est plus sauté (459 essais d'intégration de `std` passent, 11 sautés).
+- Exigences amont (A5 fourni), conception (9.2, 9.5), plan 4.2, README à jour.
+
 ## 0.8.0 — 2026-12-17 · « rustc sur Silex »
 
 Jalon 5.1, deuxième version : un `rustc` construit pour Silex tourne sous QEMU.

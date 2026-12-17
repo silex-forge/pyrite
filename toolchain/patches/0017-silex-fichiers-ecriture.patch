@@ -1,0 +1,279 @@
+diff --git a/std/src/sys/fs/silex.rs b/std/src/sys/fs/silex.rs
+index f05eec3..8ae9327 100644
+--- a/std/src/sys/fs/silex.rs
++++ b/std/src/sys/fs/silex.rs
+@@ -1,21 +1,26 @@
+-//! Silex : fichiers en **lecture seule** sur le service de fichiers que le
+-//! manifeste donne au processus (la première capacité `endpoint:`),
+-//! protocole `SFS1` d'Ardoise. Tout passe par `silex_rt_std::fs` (logique,
+-//! chemins, erreurs) et `silex_rt_std::sys::files` (l'appel `call` sur
+-//! cette capacité, droit `SEND`).
++//! Silex : fichiers sur le service de fichiers que le manifeste donne au
++//! processus (la première capacité `endpoint:`), protocole `SFS1`
++//! d'Ardoise. Tout passe par `silex_rt_std::fs` (logique, chemins,
++//! erreurs) et `silex_rt_std::sys::files` (l'appel `call` sur cette
++//! capacité, droit `SEND`).
+ //!
+ //! - La racine `/` est le sous-arbre que le service donne au processus ;
+ //!   le dossier courant aussi. `..` au-delà de la racine : `NotFound`.
+-//! - Ouvrir, lire, se déplacer, métadonnées, lister un dossier,
+-//!   `canonicalize`, `exists`. Les dates : `modified` seulement, à
+-//!   l'horloge du service.
+-//! - Toute écriture (créer, écrire, tronquer, renommer, supprimer, droits,
+-//!   dates, liens) rend `Unsupported`. Sans service de fichiers, tout rend
+-//!   `Unsupported`.
++//! - Ouvrir, lire, écrire (à la position, ou à la fin avec `append`),
++//!   créer, vider, fixer la taille, se déplacer, métadonnées, lister un
++//!   dossier, créer et supprimer un dossier, supprimer un fichier,
++//!   renommer, copier, `remove_dir_all`, `canonicalize`, `exists`,
++//!   `sync_all` (valide le volume). Ce que le service accorde décide : un
++//!   sous-arbre en lecture seule refuse toute écriture. Les dates :
++//!   `modified` seulement, à l'horloge du service.
++//! - Ni droits, ni dates posées, ni liens créés, ni verrous :
++//!   `Unsupported`. Sans service de fichiers, tout rend `Unsupported`.
+ //! - Un service qui répond hors protocole donne `InvalidData`, un service
+ //!   mort une erreur : jamais de panique.
+ 
+-use silex_rt_std::fs::{DirEntry as RawEntry, Files, FsError, Handle, Kind, Metadata, NAME_MAX};
++use silex_rt_std::fs::{
++    Access, DirEntry as RawEntry, Files, FsError, Handle, Kind, Metadata, NAME_MAX,
++};
+ use silex_rt_std::sys::KernelLink;
+ 
+ use crate::ffi::OsString;
+@@ -31,7 +36,7 @@ use crate::sys::time::SystemTime;
+ /// L'erreur de `std` pour une erreur de la couche de fichiers.
+ fn error(e: FsError) -> io::Error {
+     let kind = match e {
+-        FsError::NoService | FsError::ReadOnlyStd | FsError::Unsupported => {
++        FsError::NoService | FsError::Unsupported => {
+             io::ErrorKind::Unsupported
+         }
+         FsError::NotFound => io::ErrorKind::NotFound,
+@@ -52,8 +57,8 @@ fn error(e: FsError) -> io::Error {
+     io::Error::new(kind, e.message())
+ }
+ 
+-fn read_only<T>() -> io::Result<T> {
+-    Err(error(FsError::ReadOnlyStd))
++fn unsupported<T>(what: &'static str) -> io::Result<T> {
++    Err(io::Error::new(io::ErrorKind::Unsupported, what))
+ }
+ 
+ fn files() -> io::Result<Files<KernelLink>> {
+@@ -81,6 +86,8 @@ fn close(handle: Handle) {
+ pub struct File {
+     handle: Handle,
+     position: AtomicU64,
++    /// Chaque écriture va à la fin du fichier.
++    append: bool,
+ }
+ 
+ #[derive(Clone)]
+@@ -132,9 +139,10 @@ impl FileAttr {
+         self.meta.size
+     }
+ 
+-    /// Lecture seule : la `std` de Silex n'écrit pas.
++    /// Pas de droits par fichier : ce que le service accorde au processus
++    /// vaut pour tout son sous-arbre.
+     pub fn perm(&self) -> FilePermissions {
+-        FilePermissions { readonly: true }
++        FilePermissions { readonly: false }
+     }
+ 
+     pub fn file_type(&self) -> FileType {
+@@ -292,14 +300,26 @@ impl OpenOptions {
+ 
+ impl File {
+     pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
+-        if opts.write || opts.append || opts.truncate || opts.create || opts.create_new {
+-            return read_only();
++        // `append` écrit aussi ; `truncate` avec `append` est refusé, comme
++        // sous Unix.
++        if opts.append && opts.truncate {
++            return Err(io::const_error!(
++                io::ErrorKind::InvalidInput,
++                "cannot both append and truncate"
++            ));
+         }
+-        if !opts.read {
+-            return Err(io::const_error!(io::ErrorKind::InvalidInput, "no access mode given"));
++        let access = Access {
++            read: opts.read,
++            write: opts.write || opts.append,
++            create: opts.create,
++            create_new: opts.create_new,
++            truncate: opts.truncate,
++        };
++        if access.flags().is_none() {
++            return Err(io::const_error!(io::ErrorKind::InvalidInput, "invalid access mode"));
+         }
+-        let (handle, _) = files()?.open_file(&path_bytes(path)).map_err(error)?;
+-        Ok(File { handle, position: AtomicU64::new(0) })
++        let (handle, _) = files()?.open(&path_bytes(path), access).map_err(error)?;
++        Ok(File { handle, position: AtomicU64::new(0), append: opts.append })
+     }
+ 
+     pub fn file_attr(&self) -> io::Result<FileAttr> {
+@@ -307,13 +327,15 @@ impl File {
+         Ok(FileAttr { meta })
+     }
+ 
+-    /// Rien à écrire : la `std` de Silex ne fait que lire.
++    /// Valide le volume : tout ce qui a été écrit avant (pas seulement ce
++    /// fichier) devient la génération courante, durable sur un volume
++    /// durable.
+     pub fn fsync(&self) -> io::Result<()> {
+-        Ok(())
++        files()?.sync().map_err(error)
+     }
+ 
+     pub fn datasync(&self) -> io::Result<()> {
+-        Ok(())
++        self.fsync()
+     }
+ 
+     pub fn lock(&self) -> io::Result<()> {
+@@ -339,8 +361,8 @@ impl File {
+         self.lock()
+     }
+ 
+-    pub fn truncate(&self, _size: u64) -> io::Result<()> {
+-        read_only()
++    pub fn truncate(&self, size: u64) -> io::Result<()> {
++        files()?.set_len(self.handle, size).map_err(error)
+     }
+ 
+     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
+@@ -363,12 +385,23 @@ impl File {
+         io::default_read_buf(|buf| self.read(buf), cursor)
+     }
+ 
+-    pub fn write(&self, _buf: &[u8]) -> io::Result<usize> {
+-        read_only()
++    pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
++        let mut files = files()?;
++        let at = if self.append {
++            files.stat(self.handle).map_err(error)?.size
++        } else {
++            self.position.load(Ordering::Relaxed)
++        };
++        let end = u64::try_from(buf.len()).ok().and_then(|n| at.checked_add(n)).ok_or(
++            io::const_error!(io::ErrorKind::InvalidInput, "write beyond 64-bit offsets"),
++        )?;
++        files.write(self.handle, at, buf).map_err(error)?;
++        self.position.store(end, Ordering::Relaxed);
++        Ok(buf.len())
+     }
+ 
+-    pub fn write_vectored(&self, _bufs: &[IoSlice<'_>]) -> io::Result<usize> {
+-        read_only()
++    pub fn write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
++        io::default_write_vectored(|buf| self.write(buf), bufs)
+     }
+ 
+     pub fn is_write_vectored(&self) -> bool {
+@@ -409,11 +442,11 @@ impl File {
+     }
+ 
+     pub fn set_permissions(&self, _perm: FilePermissions) -> io::Result<()> {
+-        read_only()
++        unsupported("no file permissions on Silex")
+     }
+ 
+     pub fn set_times(&self, _times: FileTimes) -> io::Result<()> {
+-        read_only()
++        unsupported("no file times can be set on Silex")
+     }
+ }
+ 
+@@ -428,8 +461,8 @@ impl DirBuilder {
+         DirBuilder {}
+     }
+ 
+-    pub fn mkdir(&self, _p: &Path) -> io::Result<()> {
+-        read_only()
++    pub fn mkdir(&self, p: &Path) -> io::Result<()> {
++        files()?.make_dir(&path_bytes(p)).map_err(error)
+     }
+ }
+ 
+@@ -444,32 +477,33 @@ pub fn readdir(p: &Path) -> io::Result<ReadDir> {
+     Ok(ReadDir { dir, root: p.to_path_buf(), after: Vec::new(), done: false })
+ }
+ 
+-pub fn unlink(_p: &Path) -> io::Result<()> {
+-    read_only()
++pub fn unlink(p: &Path) -> io::Result<()> {
++    files()?.remove_file(&path_bytes(p)).map_err(error)
+ }
+ 
+-pub fn rename(_old: &Path, _new: &Path) -> io::Result<()> {
+-    read_only()
++pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
++    files()?.rename(&path_bytes(old), &path_bytes(new)).map_err(error)
+ }
+ 
+ pub fn set_perm(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
+-    read_only()
++    unsupported("no file permissions on Silex")
+ }
+ 
+ pub fn set_times(_p: &Path, _times: FileTimes) -> io::Result<()> {
+-    read_only()
++    unsupported("no file times can be set on Silex")
+ }
+ 
+ pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
+-    read_only()
++    unsupported("no file times can be set on Silex")
+ }
+ 
+-pub fn rmdir(_p: &Path) -> io::Result<()> {
+-    read_only()
++pub fn rmdir(p: &Path) -> io::Result<()> {
++    files()?.remove_dir(&path_bytes(p)).map_err(error)
+ }
+ 
+-pub fn remove_dir_all(_path: &Path) -> io::Result<()> {
+-    read_only()
++/// Parcours de `common` (lister, supprimer les fichiers, puis le dossier).
++pub fn remove_dir_all(path: &Path) -> io::Result<()> {
++    crate::sys::fs::common::remove_dir_all(path)
+ }
+ 
+ pub fn exists(path: &Path) -> io::Result<bool> {
+@@ -485,11 +519,11 @@ pub fn readlink(_p: &Path) -> io::Result<PathBuf> {
+ }
+ 
+ pub fn symlink(_original: &Path, _link: &Path) -> io::Result<()> {
+-    read_only()
++    unsupported("no links can be created on Silex")
+ }
+ 
+ pub fn link(_src: &Path, _dst: &Path) -> io::Result<()> {
+-    read_only()
++    unsupported("no links can be created on Silex")
+ }
+ 
+ pub fn stat(p: &Path) -> io::Result<FileAttr> {
+@@ -514,7 +548,16 @@ pub fn canonicalize(p: &Path) -> io::Result<PathBuf> {
+     Ok(PathBuf::from(unsafe { OsString::from_encoded_bytes_unchecked(out) }))
+ }
+ 
+-pub fn copy(_from: &Path, _to: &Path) -> io::Result<u64> {
+-    read_only()
++/// Lire puis écrire ; sans droits à recopier (celle de `common` les pose).
++pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
++    let mut reader = crate::fs::File::open(from)?;
++    if !reader.metadata()?.is_file() {
++        return Err(io::const_error!(
++            io::ErrorKind::InvalidInput,
++            "the source path is neither a regular file nor a symlink to a regular file",
++        ));
++    }
++    let mut writer = crate::fs::File::create(to)?;
++    io::copy(&mut reader, &mut writer)
+ }
+ 

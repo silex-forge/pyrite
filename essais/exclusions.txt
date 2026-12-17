@@ -15,7 +15,6 @@ regex-syntax-0.8.12 absent ast::tests::no_stack_overflow_on_drop cfg(any(unix, w
 regex-syntax-0.8.12 absent hir::tests::no_stack_overflow_on_drop cfg(any(unix, windows)) dans la crate
 serde_json-1.0.154 saute test_deserialize_from_stream réseau (TcpListener) : Silex n'en a pas, std::net rend « non pris en charge »
 coretests absent ptr::test_variadic_fnptr cfg(unix) dans la crate : appelle printf de la libc
-stdtests saute create_dir_all_bare écrit un dossier : la std de Silex ne fait que lire les fichiers
 stdtests saute test_self_exe_path current_exe : Silex n'a pas de chemin d'exécutable (Unsupported)
 stdtests saute issue_15149 copie current_exe dans un dossier écrit puis le lance : ni chemin d'exécutable ni écriture
 stdtests saute test_push l'essai attend des chemins Windows hors cfg(unix), wasi et sgx ; ceux de Silex sont à la Unix

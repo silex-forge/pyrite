@@ -1,5 +1,5 @@
 //! Fichiers de `std` sur le service de fichiers d'Ardoise (protocole
-//! `SFS1`, crate `ardoise-proto`), **en lecture seule** — logique pure,
+//! `SFS1`, crate `ardoise-proto`), en lecture et en écriture — logique pure,
 //! essayée sur l'hôte et sous Miri ; l'appel au noyau est le [`Link`]
 //! donné par `sys` (cible Silex).
 //!
@@ -8,9 +8,13 @@
 //!   le dossier courant aussi (pas de `set_current_dir`) ; `.` et les `/`
 //!   répétés sont retirés, `..` remonte d'un nom, et au-delà de la racine
 //!   c'est [`FsError::NotFound`] : aucun chemin ne sort du sous-arbre.
-//! - [`Files`] : ouvrir, lire, métadonnées, lister, fermer ; chaque refus
-//!   du service devient une [`FsError`], une réponse hors protocole
-//!   [`FsError::InvalidData`], jamais une panique.
+//! - [`Files`] : ouvrir (lire, écrire, créer, vider), lire, écrire, fixer
+//!   la taille, métadonnées, lister, créer un dossier, renommer,
+//!   supprimer, valider, fermer ; chaque refus du service devient une
+//!   [`FsError`], une réponse hors protocole [`FsError::InvalidData`],
+//!   jamais une panique. Ce que le service accorde décide : un sous-arbre
+//!   en lecture seule refuse toute écriture (`PermissionDenied` ou
+//!   `ReadOnlyFilesystem`).
 
 use ardoise_proto::{Client, Error, Link, OpenFlags, Opened, Status, valid_name};
 pub use ardoise_proto::{Handle, Kind, Metadata, NAME_MAX, PATH_MAX};
@@ -22,9 +26,6 @@ pub enum FsError {
     /// Le processus n'a pas de service de fichiers (aucune capacité
     /// `endpoint:` dans son manifeste) : `Unsupported`.
     NoService,
-    /// Écriture demandée : la `std` de Silex est en lecture seule
-    /// (`Unsupported`).
-    ReadOnlyStd,
     /// Objet absent, ou chemin qui remonte au-delà de la racine.
     NotFound,
     /// Le nom existe déjà.
@@ -99,7 +100,6 @@ impl FsError {
     pub const fn message(self) -> &'static str {
         match self {
             Self::NoService => "no file service granted to this process",
-            Self::ReadOnlyStd => "the Silex std only reads files",
             Self::NotFound => "not found",
             Self::AlreadyExists => "already exists",
             Self::NotADirectory => "not a directory",
@@ -192,7 +192,52 @@ pub struct DirEntry {
     pub meta: Metadata,
 }
 
-/// Les fichiers d'un processus, en lecture seule, sur le transport `L`.
+/// Comment ouvrir un fichier (les options de `std::fs::OpenOptions`, sauf
+/// `append`, qui ne change que la position d'écriture, tenue par `std`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Access {
+    /// Lire.
+    pub read: bool,
+    /// Écrire.
+    pub write: bool,
+    /// Créer le fichier s'il manque (avec `write`).
+    pub create: bool,
+    /// Créer le fichier, refusé s'il existe (avec `write`).
+    pub create_new: bool,
+    /// Vider le fichier à l'ouverture (avec `write`).
+    pub truncate: bool,
+}
+
+impl Access {
+    /// Les drapeaux du protocole ; `None` pour une combinaison que `std`
+    /// refuse (ni lire ni écrire ; créer ou vider sans écrire).
+    #[must_use]
+    pub const fn flags(self) -> Option<OpenFlags> {
+        if !self.read && !self.write {
+            return None;
+        }
+        if !self.write {
+            return if self.create || self.create_new || self.truncate {
+                None
+            } else {
+                Some(OpenFlags::READ)
+            };
+        }
+        let mut flags = OpenFlags::WRITE;
+        if self.create || self.create_new {
+            flags = flags.union(OpenFlags::CREATE);
+        }
+        if self.create_new {
+            flags = flags.union(OpenFlags::EXCLUSIVE);
+        }
+        if self.truncate {
+            flags = flags.union(OpenFlags::TRUNCATE);
+        }
+        Some(flags)
+    }
+}
+
+/// Les fichiers d'un processus, sur le transport `L`.
 #[derive(Debug)]
 pub struct Files<L> {
     client: Client<L>,
@@ -213,7 +258,7 @@ impl<L: Link> Files<L> {
     /// Celles de [`resolve`] ; [`FsError::IsADirectory`] pour un dossier ;
     /// les refus du service.
     pub fn open_file(&mut self, path: &[u8]) -> Result<(Handle, u64), FsError> {
-        self.open(path, OpenFlags::READ)
+        self.open_with(path, OpenFlags::READ)
     }
 
     /// Ouvre le dossier `path` (chemin de `std`) pour le lister.
@@ -223,10 +268,23 @@ impl<L: Link> Files<L> {
     /// Celles de [`resolve`] ; [`FsError::NotADirectory`] pour un fichier ;
     /// les refus du service.
     pub fn open_dir(&mut self, path: &[u8]) -> Result<Handle, FsError> {
-        self.open(path, OpenFlags::DIRECTORY).map(|(dir, _)| dir)
+        self.open_with(path, OpenFlags::DIRECTORY)
+            .map(|(dir, _)| dir)
     }
 
-    fn open(&mut self, path: &[u8], flags: OpenFlags) -> Result<(Handle, u64), FsError> {
+    /// Ouvre le fichier `path` (chemin de `std`) comme le dit `access` ;
+    /// rend la poignée et la taille (après un éventuel vidage).
+    ///
+    /// # Errors
+    ///
+    /// [`FsError::InvalidInput`] pour une combinaison refusée (voir
+    /// [`Access::flags`]) ; celles de [`resolve`] ; les refus du service.
+    pub fn open(&mut self, path: &[u8], access: Access) -> Result<(Handle, u64), FsError> {
+        let flags = access.flags().ok_or(FsError::InvalidInput)?;
+        self.open_with(path, flags)
+    }
+
+    fn open_with(&mut self, path: &[u8], flags: OpenFlags) -> Result<(Handle, u64), FsError> {
         let path = resolve(path)?;
         self.client
             .open(path.as_bytes(), flags)
@@ -244,6 +302,123 @@ impl<L: Link> Files<L> {
     pub fn read(&mut self, file: Handle, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         self.client
             .read(file, offset, buf)
+            .map_err(|e| FsError::from_client(&e))
+    }
+
+    /// Écrit tout `data` dans le fichier `file` à `offset` (plusieurs
+    /// messages au besoin). Un refus en route laisse écrit ce qui précède.
+    ///
+    /// # Errors
+    ///
+    /// Les refus du service ([`FsError::StorageFull`],
+    /// [`FsError::PermissionDenied`]…) ; [`FsError::InvalidInput`] au-delà
+    /// de 64 bits.
+    pub fn write(&mut self, file: Handle, offset: u64, data: &[u8]) -> Result<(), FsError> {
+        self.client
+            .write(file, offset, data)
+            .map_err(|e| FsError::from_client(&e))
+    }
+
+    /// Fixe la taille du fichier `file` (le prolongement se lit en zéros).
+    ///
+    /// # Errors
+    ///
+    /// Les refus du service.
+    pub fn set_len(&mut self, file: Handle, size: u64) -> Result<(), FsError> {
+        self.client
+            .truncate(file, size)
+            .map_err(|e| FsError::from_client(&e))
+    }
+
+    /// Crée le dossier `path` (chemin de `std`) ; son parent doit exister.
+    ///
+    /// # Errors
+    ///
+    /// Celles de [`resolve`] ; [`FsError::AlreadyExists`],
+    /// [`FsError::NotFound`] (parent absent)…
+    pub fn make_dir(&mut self, path: &[u8]) -> Result<(), FsError> {
+        let path = Self::named(path)?;
+        self.client
+            .make_dir(path.as_bytes())
+            .map_err(|e| FsError::from_client(&e))
+    }
+
+    /// Renomme ou déplace `from` vers `to` (chemins de `std`) ; une cible
+    /// de même genre est remplacée, comme `std::fs::rename` l'attend.
+    ///
+    /// # Errors
+    ///
+    /// Celles de [`resolve`] ; les refus du service.
+    pub fn rename(&mut self, from: &[u8], to: &[u8]) -> Result<(), FsError> {
+        let from = Self::named(from)?;
+        let to = Self::named(to)?;
+        self.client
+            .rename(from.as_bytes(), to.as_bytes(), true)
+            .map_err(|e| FsError::from_client(&e))
+    }
+
+    /// Supprime le fichier (ou le lien) `path`.
+    ///
+    /// # Errors
+    ///
+    /// [`FsError::IsADirectory`] pour un dossier ; celles de [`resolve`] ;
+    /// les refus du service.
+    pub fn remove_file(&mut self, path: &[u8]) -> Result<(), FsError> {
+        let path = Self::named(path)?;
+        if self.kind(&path)? == Kind::Directory {
+            return Err(FsError::IsADirectory);
+        }
+        self.remove(&path)
+    }
+
+    /// Supprime le dossier vide `path`.
+    ///
+    /// # Errors
+    ///
+    /// [`FsError::NotADirectory`] pour autre chose qu'un dossier,
+    /// [`FsError::DirectoryNotEmpty`] ; celles de [`resolve`] ; les refus du
+    /// service.
+    pub fn remove_dir(&mut self, path: &[u8]) -> Result<(), FsError> {
+        let path = Self::named(path)?;
+        if self.kind(&path)? != Kind::Directory {
+            return Err(FsError::NotADirectory);
+        }
+        self.remove(&path)
+    }
+
+    /// Valide tout ce qui précède sur le volume (rend durable un volume
+    /// qui l'est).
+    ///
+    /// # Errors
+    ///
+    /// Les refus du service.
+    pub fn sync(&mut self) -> Result<(), FsError> {
+        self.client
+            .sync()
+            .map(|_| ())
+            .map_err(|e| FsError::from_client(&e))
+    }
+
+    /// Le chemin du service d'un objet nommé : jamais la racine du
+    /// sous-arbre, qu'aucune opération sur un nom ne touche.
+    fn named(path: &[u8]) -> Result<ServicePath, FsError> {
+        let path = resolve(path)?;
+        if path.as_bytes().is_empty() {
+            return Err(FsError::InvalidInput);
+        }
+        Ok(path)
+    }
+
+    fn kind(&mut self, path: &ServicePath) -> Result<Kind, FsError> {
+        self.client
+            .stat_path(path.as_bytes())
+            .map(|meta| meta.kind)
+            .map_err(|e| FsError::from_client(&e))
+    }
+
+    fn remove(&mut self, path: &ServicePath) -> Result<(), FsError> {
+        self.client
+            .remove(path.as_bytes())
             .map_err(|e| FsError::from_client(&e))
     }
 
@@ -309,3 +484,6 @@ impl<L: Link> Files<L> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod volume_tests;

@@ -1,7 +1,7 @@
 [package]
 name = "std-unwind"
 description = "Programme std pour Silex qui déroule la pile sur une panique (panic = unwind) : catch_unwind, destructeurs, panique d'un fil, double panique, construit pour x86_64-unknown-silex"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

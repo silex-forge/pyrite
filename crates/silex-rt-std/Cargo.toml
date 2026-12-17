@@ -37,6 +37,9 @@ basalte-bootimg = { path = "../../target/basalte/lib/bootimg" }
 # à celle du chargeur de Basalte, qui pose le bloc du fil initial.
 [dev-dependencies]
 basalte-elf = { path = "../../target/basalte/lib/elf" }
+# L'écriture essayée contre le vrai service d'Ardoise, en mémoire.
+ardoise-core = { path = "../../target/ardoise/crates/ardoise-core" }
+ardoise-serve = { path = "../../target/ardoise/crates/ardoise-serve" }
 
 [lints]
 workspace = true

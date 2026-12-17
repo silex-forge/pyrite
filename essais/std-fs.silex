@@ -14,7 +14,7 @@ reserve = 32M
 # d'Ardoise : son point de réception et son journal, rien d'autre.
 [fs]
 source = boot:ardoised
-caps = [receive, log]
+caps = [receive+tag, log]
 quota = 24M
 priority = service
 restart = 5/30s

@@ -289,7 +289,8 @@ journal, puis `abort`, code `EXIT_PANIC`).
 | API | Comportement | Jalon prévu |
 |---|---|---|
 | `std::fs` en lecture | **pris en charge** depuis 0.3.0, sur le service de fichiers d'Ardoise que le manifeste donne au processus (première capacité `endpoint:`, protocole `SFS1`) : `File::open` en lecture, `read`, `seek`, `metadata` (genre, taille, `modified` à l'horloge du service), `read_dir`, `exists`, `canonicalize` ; la racine `/` et le dossier courant sont le sous-arbre donné par le service, `..` au-delà → `NotFound` ; 16 objets ouverts à la fois au plus (borne du service) ; sans service : `Unsupported` | — |
-| `std::fs` en écriture : `File::create`, `OpenOptions` avec `write`/`append`/`create`/`truncate`, `write`, `set_len`, `create_dir`, `remove_*`, `rename`, `copy`, droits, dates | `Unsupported` (la `std` ne fait que lire) | 4.2 suite (le service l'accorde ; renommage qui remplace : A5) |
+| `std::fs` en écriture : `File::create`, `create_new`, `OpenOptions` avec `write`/`append`/`create`/`create_new`/`truncate`, `write`, `set_len`, `sync_all`, `create_dir`, `create_dir_all`, `remove_file`, `remove_dir`, `remove_dir_all`, `rename`, `copy`, `fs::write` | **pris en charge** depuis 0.9.0, sur le même service (Ardoise 0.16.1) : ce qu'il accorde décide (un sous-arbre en lecture seule refuse toute écriture) ; écrit par messages de 256 octets ; `append` écrit à la taille lue juste avant (pas atomique entre deux écrivains) ; `rename` remplace une cible de même genre ; `remove_file` et `remove_dir` vérifient le genre puis suppriment (deux demandes) ; `sync_all`, `sync_data` valident tout le volume ; `copy` sans droits à recopier ; le dossier temporaire `/tmp` n'existe que si quelqu'un le crée (l'exécuteur d'essais le fait) | — |
+| `std::fs` : droits (`set_permissions`), dates posées (`set_times`, `set_modified`) | `Unsupported` : Ardoise n'a ni droits par fichier ni dates données par le client ; `permissions().readonly()` est toujours faux | non prévu |
 | `std::fs` : `read_link`, `symlink`, `hard_link`, `accessed`, `created`, verrous, `File::try_clone` | `Unsupported` | non prévu |
 | `std::env::args` | **pris en charge** depuis 0.5.0 : bloc de lancement de Basalte 0.12.0 (le premier : le nom du programme) ; vide pour un service lancé par `init` | — |
 | `std::env::vars`, `var`, `set_var`, `remove_var` | **pris en charge** depuis 0.5.0 : l'environnement du bloc de lancement, copié dans une table du processus que `set_var` et `remove_var` modifient (vide pour un service) | — |
@@ -446,6 +447,8 @@ x86_64-unknown-silex. Pour chaque exécutable d'essai, l'exécuteur :
   `log+give`, `endpoint:fs+give`, `boot-image`) et l'exécutable sous le
   nom `test` ; la démarre sous QEMU (KVM, ou émulation avec
   `PYRITE_SANS_KVM=1`) ;
+- le lanceur crée `/tmp` sur le volume (depuis 0.9.0 : le dossier
+  temporaire de `std`, que des essais emploient) ;
 - le lanceur lance `test` avec ses arguments, lui transmet journal et
   fichiers, prend sa sortie et son erreur par des tuyaux et les recopie
   au journal, au débit que lui accorde le manifeste de l'exécuteur
@@ -484,7 +487,7 @@ quatre machines QEMU à la fois, avec KVM sur 1 et 4 cœurs et sans KVM.
 | `exemples/essais-std` | 18 | — |
 | `coretests` (essais de `core`, `rust-src` de la chaîne épinglée) | 2 446 | 1 absent (`printf` de la libc) |
 | `alloctests` (essais de `alloc`) | 1 660 | — |
-| `stdtests` (essais d'intégration de `std`, `library/std/tests`) | 458 | 7 absents (`cfg(unix)`), 12 sautés : écriture de fichiers, chemin de l'exécutable, plus de 64 fils, deux essais qui supposent Windows hors Unix, un qui ne connaît pas le verrou futex de Silex, et `home_dir` (`instant_monotonic_concurrent`, sauté en 0.6.2 et 0.7.0 faute d'horloge lisible sans appel au noyau, passe depuis 0.7.1 : A24) |
+| `stdtests` (essais d'intégration de `std`, `library/std/tests`) | 459 | 7 absents (`cfg(unix)`), 11 sautés : chemin de l'exécutable, plus de 64 fils, deux essais qui supposent Windows hors Unix, un qui ne connaît pas le verrou futex de Silex, et `home_dir` (`instant_monotonic_concurrent`, sauté en 0.6.2 et 0.7.0 faute d'horloge lisible sans appel au noyau, passe depuis 0.7.1 : A24) |
 | `memchr` 2.8.3 | 142 | — |
 | `hashbrown` 0.17.2 | 114 | 1 absent (allocateur par `mmap`) |
 | `regex` 1.13.2 (essais de la bibliothèque) | 7 | — |

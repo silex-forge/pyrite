@@ -12,9 +12,10 @@
 #   jamais la ligne d'après ; QEMU sort avec 35 (arrêt en échec).
 # - `std-fs` (exemples/fichiers) : avec `ardoised`, le service de fichiers
 #   d'Ardoise (scripts/ardoise.sh), le programme lit un fichier connu,
-#   liste un dossier, lit des métadonnées, se voit refuser l'écriture et
-#   la sortie de son sous-arbre, et mesure un `sleep` de 10 ms ; QEMU sort
-#   avec 33.
+#   liste un dossier, lit des métadonnées, se voit refuser la sortie de
+#   son sous-arbre, écrit (créer, écrire sur plusieurs messages, ajouter,
+#   relire, renommer, copier, supprimer, dossiers, `sync_all`) et mesure
+#   un `sleep` de 10 ms ; QEMU sort avec 33.
 # - `std-fils` (exemples/fils) : avec `ardoised`, le programme crée des
 #   fils, les synchronise (`Mutex`, `Condvar`, `RwLock`, `Once`, `park`,
 #   canaux, `scope`), emploie `thread_local!` (valeurs propres à chaque
@@ -114,7 +115,11 @@ case "$name" in
             "std: list /: Bienvenue.txt Documents/ Images/"
             "std: metadata /Documents/Ardoise.txt: file, modified known"
             "std: seek and read: range"
-            "std: refused: write unsupported, escape not found, absent not found, not a directory"
+            "std: refused: escape not found, absent not found, not a directory, exists"
+            "std: write: 1000 bytes in, appended, read back"
+            "std: rename, copy, remove: done"
+            "std: dirs: create_dir_all, remove_dir_all, listed back"
+            "std: sync_all: volume validated"
             "std: canonicalize: /Bienvenue.txt"
             "std: args and env: empty"
             "std: sleep 10 ms: at least 10 ms, under 1 s"

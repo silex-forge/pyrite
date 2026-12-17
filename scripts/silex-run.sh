@@ -92,7 +92,7 @@ reserve = ${PYRITE_RESERVE:-200M}
 
 [fs]
 source = boot:ardoised
-caps = [receive, log]
+caps = [receive+tag, log]
 quota = 24M
 priority = service
 restart = 5/30s
