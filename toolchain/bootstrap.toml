@@ -47,7 +47,18 @@ jemalloc = false
 remap-debuginfo = true
 deny-warnings = true
 
+[target.x86_64-unknown-linux-gnu]
+# Le compilateur de l'hôte lie par `cc` avec `rust-lld`, le réglage par
+# défaut de `x.py` pour cet hôte, écrit ici : sinon `x.py` ne l'applique
+# que si l'hôte est parmi ceux construits, et `chaine.sh --rustc` (hôte
+# Silex seul) referait tout le compilateur de l'étape 1, puis la
+# construction suivante encore.
+default-linker-linux-override = "self-contained-lld-cc"
+
 [target.x86_64-unknown-silex]
 # Essais de `x.py test` pour la cible : sous QEMU par l'exécuteur de
 # Pyrite (chemin posé par scripts/chaine.sh).
 runner = "@RUNNER@"
+# rustc pour Silex (scripts/chaine.sh --rustc) : Cranelift seul, sans LLVM,
+# lié statiquement (toolchain/rustc-silex/main.rs).
+codegen-backends = ["cranelift"]

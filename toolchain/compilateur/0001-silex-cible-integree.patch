@@ -104,10 +104,21 @@ index c4a6b68..29467cc 100644
          if skip_target_sanity && target != &build.host_target {
              continue;
 diff --git a/src/bootstrap/src/lib.rs b/src/bootstrap/src/lib.rs
-index 6af11d9..3b72d42 100644
+index 6af11d9..d201c5d 100644
 --- a/src/bootstrap/src/lib.rs
 +++ b/src/bootstrap/src/lib.rs
-@@ -841,7 +841,9 @@ impl Build {
+@@ -89,6 +89,10 @@ const EXTRA_CHECK_CFGS: &[(Option<Mode>, &str, Option<&[&'static str]>)] = &[
+     (Some(Mode::ToolStd), "bootstrap", None),
+     (Some(Mode::ToolRustcPrivate), "rust_analyzer", None),
+     (Some(Mode::ToolStd), "rust_analyzer", None),
++    // Silex : le compilateur d'amorçage (étape 0) ne connaît pas ce système,
++    // que nomment les crates du compilateur construites pour lui.
++    (Some(Mode::Rustc), "target_os", Some(&["silex"])),
++    (Some(Mode::Codegen), "target_os", Some(&["silex"])),
+     // Any library specific cfgs like `target_os`, `target_arch` should be put in
+     // priority the `[lints.rust.unexpected_cfgs.check-cfg]` table
+     // in the appropriate `library/{std,alloc,core}/Cargo.toml`
+@@ -841,7 +845,9 @@ impl Build {
          }
  
          // If zkvm target, generate memcpy, etc.
@@ -146,3 +157,78 @@ index db740d8..dcc1a14 100644
  }
  
  pub fn target_supports_cranelift_backend(target: TargetSelection) -> bool {
+diff --git a/src/bootstrap/src/bin/rustc.rs b/src/bootstrap/src/bin/rustc.rs
+index bb974e4..ee65a32 100644
+--- a/src/bootstrap/src/bin/rustc.rs
++++ b/src/bootstrap/src/bin/rustc.rs
+@@ -110,6 +110,19 @@ fn main() {
+         }
+     }
+ 
++    // Silex n'a pas de bibliothèque dynamique : `rustc_driver` et le moteur
++    // Cranelift n'y sont construits qu'en `rlib`, liés statiquement à `rustc`.
++    if target.is_some_and(|t| t.contains("silex"))
++        && matches!(crate_name, Some("rustc_driver" | "rustc_codegen_cranelift"))
++    {
++        if let Some(pos) = args.iter().enumerate().position(|(i, a)| {
++            a == "--crate-type" && args.get(i + 1).map(|a| a == "dylib").unwrap_or(false)
++        }) {
++            args.remove(pos);
++            args.remove(pos);
++        }
++    }
++
+     let mut cmd = match env::var_os("RUSTC_WRAPPER_REAL") {
+         Some(wrapper) if !wrapper.is_empty() => {
+             let mut cmd = Command::new(wrapper);
+diff --git a/src/bootstrap/src/core/build_steps/compile.rs b/src/bootstrap/src/core/build_steps/compile.rs
+index 46d05b9..bf3a728 100644
+--- a/src/bootstrap/src/core/build_steps/compile.rs
++++ b/src/bootstrap/src/core/build_steps/compile.rs
+@@ -1829,7 +1829,7 @@ fn write_codegen_backend_stamp(
+ 
+     let mut files = files.into_iter().filter(|f| {
+         let filename = f.file_name().unwrap().to_str().unwrap();
+-        is_dylib(f) && filename.contains("rustc_codegen_")
++        (is_dylib(f) || is_static_codegen_backend(f)) && filename.contains("rustc_codegen_")
+     });
+     let codegen_backend = match files.next() {
+         Some(f) => f,
+@@ -1845,6 +1845,12 @@ fn write_codegen_backend_stamp(
+     stamp
+ }
+ 
++/// Silex : le moteur n'y est qu'une `rlib`, liée statiquement à `rustc`.
++fn is_static_codegen_backend(f: &Path) -> bool {
++    f.extension().is_some_and(|e| e == "rlib")
++        && f.components().any(|c| c.as_os_str() == "x86_64-unknown-silex")
++}
++
+ /// Creates the `codegen-backends` folder for a compiler that's about to be
+ /// assembled as a complete compiler.
+ ///
+@@ -2212,7 +2218,10 @@ impl Step for Assemble {
+         }
+ 
+         let maybe_install_llvm_bitcode_linker = || {
+-            if builder.config.llvm_bitcode_linker_enabled {
++            // Silex : pas d'outils de LLVM (voir `rust-lld` plus bas).
++            if builder.config.llvm_bitcode_linker_enabled
++                && !target_compiler.host.triple.contains("silex")
++            {
+                 trace!("llvm-bitcode-linker enabled, installing");
+                 let llvm_bitcode_linker = builder.ensure(
+                     crate::core::build_steps::tool::LlvmBitcodeLinker::from_target_compiler(
+@@ -2490,7 +2499,11 @@ impl Step for Assemble {
+             }
+         }
+ 
+-        if builder.config.lld_enabled {
++        // Silex : `rustc` y est lié statiquement et ne lance pas d'éditeur de
++        // liens à côté de lui ; `rust-lld` et LLVM ne sont pas construits
++        // pour un compilateur qui y tourne.
++        let host_is_silex = target_compiler.host.triple.contains("silex");
++        if builder.config.lld_enabled && !host_is_silex {
+             let lld_wrapper =
+                 builder.ensure(crate::core::build_steps::tool::LldWrapper::for_use_by_compiler(
+                     builder,

@@ -295,7 +295,9 @@ sont dans [`../exigences-amont.md`](../exigences-amont.md).
 ## 11. Jalons
 
 Versions de Pyrite : l'étape 4 finit à 0.6.0 ; le jalon 5.N donne
-0.(6+N).0. Chaque jalon a son plan dans [`../plans/`](../plans/) (règles
+0.(6+N).0 dans le découpage d'origine. Le jalon 5.1 s'étend en fait sur
+plusieurs versions (0.7.0 : la chaîne croisée ; 0.8.0 : `rustc` sur
+Silex) : les numéros des jalons suivants sont décalés d'autant. Chaque jalon a son plan dans [`../plans/`](../plans/) (règles
 communes : [`etape-5-0-regles-communes.md`](../plans/etape-5-0-regles-communes.md)).
 
 | Jalon | Version | Contenu | Preuve principale |
@@ -361,8 +363,50 @@ voie légère reste celle de la CI. Rien ici ne tourne encore sur Silex.
   sans `RUSTC_BOOTSTRAP` ni `-Zbuild-std`, conformes ; scénarios avec et
   sans KVM ; essais Rust des crates ; essais unitaires de `std` par
   `x.py test` (étape 4, 9.5).
-- **Pas encore** : `rustc` pour Silex (hôte `x86_64-unknown-silex`,
-  Cranelift, statique), `wild`, `silex-pe` — la suite du jalon 5.1.
+- **Ensuite** : `rustc` pour Silex (11.2, 0.8.0) ; `wild`, `silex-pe` —
+  la suite du jalon 5.1.
+
+### 11.2 `rustc` sur Silex (0.8.0)
+
+`scripts/chaine.sh --rustc` construit, avec le `rustc` de l'étape 1 de la
+chaîne (11.1), un `rustc` **pour Silex** : `x.py build --stage 2
+rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
+édition de liens de plus.
+
+- **Statique, Cranelift seul** : Silex n'a pas de bibliothèque
+  dynamique. `rustc_driver` et `rustc_codegen_cranelift` sont construits
+  en `rlib` (le relais `rustc` de `bootstrap` retire `dylib` pour Silex) ;
+  `codegen-backends = ["cranelift"]` pour la cible : LLVM n'est pas
+  construit pour Silex, aucun symbole de LLVM dans l'exécutable (vérifié
+  par la porte de la chaîne). Le programme d'entrée
+  `toolchain/rustc-silex/main.rs` inscrit Cranelift auprès de
+  `rustc_interface` (`STATIC_CODEGEN_BACKEND`, à la place du chargement
+  d'une bibliothèque du `sysroot`) puis appelle `rustc_driver::main`.
+  Moteur par défaut, aucune option instable à donner.
+- **Correctifs** (`toolchain/compilateur/0002`, seize fichiers) :
+  `rustc_driver` et Cranelift aussi en `rlib` ; `memmap2` remplacé par la
+  lecture en mémoire (`Vec`), comme sous Miri et wasm ; ni `ctrlc` ni
+  signaux ; aucun chargement dynamique (`rustc_metadata` : une macro
+  procédurale ou un moteur en bibliothèque est refusé avec un message) ;
+  `current_dll_path` absent ; racine de la chaîne par défaut `/toolchain`
+  (conception, 3), `--sysroot` reste possible ; crates vendues :
+  `stacker` (pile allouée, comme Hermit), `getrandom` (`RDRAND`, comme la
+  `std`), `target-lexicon` (Silex vu comme `x86_64-unknown-none`, sa
+  cible LLVM). Le numéro de version de Cranelift ne prend plus la
+  révision du dépôt qui entoure l'arbre (`GIT_CEILING_DIRECTORIES`).
+- **Taille et mémoire** : l'exécutable fait 79 Mio sans symboles ; sous
+  QEMU, `rustc -vV` et `--print cfg` tournent dans une machine de
+  768 Mio, `rustc` limité à 384 Mio (scénario `rustc-silex`).
+- **Preuve** (scénario `rustc-silex`, `scripts/scenario-rustc.sh`, avec
+  et sans KVM) : `rustc -vV` (hôte `x86_64-unknown-silex`, version de
+  Cranelift, aucune de LLVM) ; `rustc --print cfg` (configuration de la
+  cible calculée par Cranelift) ; `rustc --crate-type lib /Bienvenue.txt`
+  : le fichier est lu par `std::fs` au service d'Ardoise, analysé et
+  refusé avec le diagnostic attendu (ligne, colonne, extrait).
+- **Pas encore** : compiler un programme sur Silex. Il y faut la `std` de
+  la cible lisible sous `/toolchain` (espace de noms d'Ardoise 0.16.0),
+  l'écriture de fichiers par `std::fs` (objets, `rlib`) et un éditeur de
+  liens sur Silex (`wild`) — les versions suivantes.
 
 ## 12. Laissé aux plans
 
@@ -395,9 +439,13 @@ voie légère reste celle de la CI. Rien ici ne tourne encore sur Silex.
 - Choix du moteur Cranelift sans option instable (`-Zcodegen-backend`) :
   moteur par défaut de la chaîne reconstruite par `x.py`
   (`codegen-backends = ["cranelift"]` pour la cible), sur l'hôte comme
-  sur Silex.
+  sur Silex. **Tranché pour Silex (0.8.0, 11.2)** : moteur lié
+  statiquement, inscrit par le programme d'entrée.
 - Construction statique de `rustc` (`rustc_driver` en `rlib`) par `x.py`.
+  **Tranché (0.8.0, 11.2)** : `rlib` et une édition de liens hors de
+  `x.py`.
 - Symboles et forme d'un exécutable de macro procédurale lié
   statiquement.
-- `memmap2` dans `rustc_metadata` (repli `Vec`).
+- `memmap2` dans `rustc_metadata` (repli `Vec`). **Tranché (0.8.0)** :
+  `rustc_data_structures::memmap` lit en mémoire sur Silex.
 - Crate `iced-x86` : licence, encodeur utilisable en `no_std`.

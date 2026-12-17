@@ -72,6 +72,9 @@ fn run(options: &Options) -> Result<bool, gres_banc::Error> {
     if let (false, Some(model)) = (kvm, &options.emulated_cpu) {
         builder = builder.arg("-cpu").arg(model.as_str());
     }
+    if let Some(mib) = options.memory_mib {
+        builder = builder.memory_mib(mib);
+    }
     let mut machine = builder.start()?;
     let got = machine.wait_exit(Duration::from_secs(options.timeout_s))?;
     let log = machine.log();

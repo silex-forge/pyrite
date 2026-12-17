@@ -39,11 +39,14 @@ pub struct Options {
     /// QEMU se dit AMD de famille 6, que `getrandom` écarte (les AMD
     /// d'avant la famille 0x17 ont un `RDRAND` défaillant).
     pub emulated_cpu: Option<String>,
+    /// Mémoire de la machine, en Mio, à la place du défaut de `gres-banc`
+    /// (`rustc` sous Silex en demande davantage).
+    pub memory_mib: Option<u32>,
 }
 
 /// Usage, rendu avec chaque erreur de ligne de commande.
 pub const USAGE: &str = "usage : pyrite-banc --esp <dossier> --travail <dossier> --sortie <code> \
-[--sans-kvm] [--delai <s>] [--smp <cœurs>] [--attendu <ligne>]… [--interdit <ligne>]… [--relais <service>] [--processeur-emule <modèle>]";
+[--sans-kvm] [--delai <s>] [--smp <cœurs>] [--attendu <ligne>]… [--interdit <ligne>]… [--relais <service>] [--processeur-emule <modèle>] [--memoire <Mio>]";
 
 impl Options {
     /// Lit les arguments (sans le nom du programme).
@@ -63,6 +66,7 @@ impl Options {
         let mut smp = 1;
         let mut relay = None;
         let mut emulated_cpu = None;
+        let mut memory_mib = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             if arg == "--sans-kvm" {
@@ -96,6 +100,12 @@ impl Options {
                 "--interdit" => refused.push(value),
                 "--relais" => relay = Some(value),
                 "--processeur-emule" => emulated_cpu = Some(value),
+                "--memoire" => {
+                    memory_mib =
+                        Some(value.parse().ok().filter(|&n: &u32| n > 0).ok_or_else(|| {
+                            format!("--memoire : Mio attendus (1 au moins), lu « {value} »")
+                        })?);
+                }
                 _ => return Err(format!("option inconnue : {arg}")),
             }
         }
@@ -110,6 +120,7 @@ impl Options {
             smp,
             relay,
             emulated_cpu,
+            memory_mib,
         })
     }
 }

@@ -28,6 +28,8 @@ fn parse_reads_every_option() {
         "4",
         "--processeur-emule",
         "max,vendor=GenuineIntel",
+        "--memoire",
+        "1024",
     ]))
     .unwrap();
     assert_eq!(
@@ -43,6 +45,7 @@ fn parse_reads_every_option() {
             smp: 4,
             relay: None,
             emulated_cpu: Some("max,vendor=GenuineIntel".into()),
+            memory_mib: Some(1024),
         }
     );
 }
@@ -181,4 +184,22 @@ fn parse_reads_the_relay_option() {
     ]))
     .unwrap();
     assert_eq!(options.relay.as_deref(), Some("run"));
+}
+
+#[test]
+fn parse_refuses_a_memory_that_is_not_a_size() {
+    for bad in ["x", "0", "-5"] {
+        let err = Options::parse(strings(&[
+            "--esp",
+            "e",
+            "--travail",
+            "w",
+            "--sortie",
+            "1",
+            "--memoire",
+            bad,
+        ]))
+        .unwrap_err();
+        assert!(err.contains("--memoire"), "{err}");
+    }
 }

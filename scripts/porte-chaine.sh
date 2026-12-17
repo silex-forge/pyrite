@@ -4,8 +4,8 @@
 # Locale seulement : la construction de la chaîne (LLVM, rustc) dépasse ce
 # qu'offre la CI ; la CI garde la voie légère.
 #
-# 1. chaîne construite ou à jour (scripts/chaine.sh), liée à rustup sous
-#    le nom `pyrite` ;
+# 1. chaîne construite ou à jour (scripts/chaine.sh --rustc), liée à rustup
+#    sous le nom `pyrite`, et `rustc` construit pour Silex ;
 # 2. la cible intégrée au compilateur donne la même spécification que
 #    toolchain/x86_64-unknown-silex.attendu.json (scripts/cible.sh) ;
 # 3. exemples construits par la chaîne **sans RUSTC_BOOTSTRAP** ni
@@ -16,7 +16,10 @@
 # 5. essais Rust sous Silex des crates de essais/crates.txt et de la
 #    bibliothèque de Rust, comme la porte ordinaire, avec KVM ;
 # 6. essais unitaires de `std` et essais de std/tests par `x.py test`
-#    (scripts/chaine.sh --essais), avec KVM.
+#    (scripts/chaine.sh --essais), avec KVM ;
+# 7. `rustc` sous Silex : exécutable statique sans chemin de la machine ni
+#    symbole de LLVM,
+#    scénario rustc-silex (scripts/scenario-rustc.sh) avec KVM et sans KVM.
 #
 # Usage : scripts/porte-chaine.sh
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
@@ -32,7 +35,7 @@ export PYRITE_CHAINE=1
 
 step "chaîne"
 started="$(date +%s)"
-scripts/chaine.sh
+scripts/chaine.sh --rustc
 echo "chaîne : $(($(date +%s) - started)) s"
 
 step "cible intégrée"
@@ -61,5 +64,28 @@ step "essais de std par x.py (chaîne)"
 started="$(date +%s)"
 scripts/chaine.sh --essais
 echo "essais de std par x.py : $(($(date +%s) - started)) s"
+
+step "rustc sous Silex"
+rustc_silex=target/chaine/rustc-silex/bin/rustc
+LC_ALL=C readelf -h "$rustc_silex" | grep -q 'Type:.*DYN' || {
+    echo "rustc pour Silex : pas un exécutable indépendant de sa position" >&2
+    exit 1
+}
+if LC_ALL=C readelf -lW "$rustc_silex" | grep -q INTERP || LC_ALL=C readelf -dW "$rustc_silex" | grep -q NEEDED; then
+    echo "rustc pour Silex : lié dynamiquement" >&2
+    exit 1
+fi
+# Aucun symbole de LLVM (fonctions C `LLVM…`, C++ `llvm::`) : Cranelift seul.
+if nm target/chaine/rustc-silex/rustc-symboles | grep -qE ' LLVM[A-Z]|_ZN4llvm'; then
+    echo "rustc pour Silex : LLVM lié" >&2
+    exit 1
+fi
+if strings -a "$rustc_silex" | grep -qF "$PWD"; then
+    echo "rustc pour Silex : chemin de la machine de construction" >&2
+    exit 1
+fi
+ls -l "$rustc_silex"
+scripts/scenario-rustc.sh
+scripts/scenario-rustc.sh --sans-kvm
 
 printf '\nporte de la chaîne verte\n'

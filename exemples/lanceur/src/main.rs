@@ -30,8 +30,28 @@ const ARGS_BYTES: usize = 4096;
 #[unsafe(link_section = ".pyrite_args")]
 static ARGS: [u8; ARGS_BYTES] = [0; ARGS_BYTES];
 
-/// Quota du programme essayé.
+/// Quota du programme essayé, sauf s'il est donné en tête des arguments
+/// (`pyrite-lanceur:quota=<octets>`, `PYRITE_QUOTA_ENFANT` de
+/// `scripts/silex-run.sh`).
 const CHILD_QUOTA: u64 = 128 << 20;
+
+/// Préfixe de l'argument qui donne le quota du programme essayé.
+const QUOTA_ARG: &str = "pyrite-lanceur:quota=";
+
+/// Le quota du programme essayé et ses arguments.
+fn quota_and_args(mut args: Vec<String>) -> (u64, Vec<String>) {
+    let quota = args
+        .first()
+        .and_then(|first| first.strip_prefix(QUOTA_ARG))
+        .and_then(|bytes| bytes.parse().ok());
+    match quota {
+        Some(quota) => {
+            args.remove(0);
+            (quota, args)
+        }
+        None => (CHILD_QUOTA, args),
+    }
+}
 
 /// Débit du journal accordé par le manifeste (`log:rate=8K`), un peu sous
 /// la valeur du noyau pour ne jamais être refusé.
@@ -102,9 +122,10 @@ fn main() {
         tokens: BURST / 2.0,
         at: Instant::now(),
     });
+    let (quota, args) = quota_and_args(args());
     let child = Command::new("test")
-        .args(args())
-        .quota(CHILD_QUOTA)
+        .args(args)
+        .quota(quota)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();

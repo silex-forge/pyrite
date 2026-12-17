@@ -1,4 +1,4 @@
-# Jalon 5.1 — `rustc` pour Silex construit sur l'hôte ; décisions (0.7.0)
+# Jalon 5.1 — `rustc` pour Silex construit sur l'hôte ; décisions (0.7.0, 0.8.0)
 
 Plan du jalon 5.1 · Règles communes : [etape-5-0-regles-communes.md](etape-5-0-regles-communes.md)
 
@@ -11,10 +11,16 @@ exemples, scénarios et essais Rust construits par elle sans
 `RUSTC_BOOTSTRAP` ; essais unitaires de `std` par `x.py test`
 (`scripts/chaine.sh --essais`) ; porte de la chaîne
 (`scripts/porte-chaine.sh`) ; coût mesuré (conception de l'étape 5,
-11.1). Les tâches 1 à 6 (`rustc` qui tourne sur Silex, Cranelift,
-`wild`, `silex-pe`, rapport) viennent dans les versions suivantes ; la
-numérotation 0.6.x ci-dessous, antérieure à la 0.6.0 livrée, est
-caduque.
+11.1).
+
+**État (0.8.0)** : les tâches 1 et 2 sont livrées — `rustc` construit
+pour Silex, statique, Cranelift seul, sans LLVM
+(`scripts/chaine.sh --rustc`, conception de l'étape 5, 11.2), et la
+preuve `rustc-version` passée sous QEMU avec et sans KVM (scénario
+`rustc-silex` : `rustc -vV`, `--print cfg`, analyse d'un fichier lu au
+service d'Ardoise). Les tâches 3 à 6 (`clif-kernel`, `wild`, `silex-pe`,
+rapport) viennent dans les versions suivantes ; la numérotation 0.6.x
+ci-dessous, antérieure à la 0.6.0 livrée, est caduque.
 
 0. Chaîne croisée par `x.py` sur l'hôte : archive de sources 1.96.0
    vérifiée, correctifs du compilateur (`toolchain/compilateur/` : cible
@@ -43,12 +49,19 @@ décision de [`faisabilite.md`](../etude/faisabilite.md) (4.3, 4) est franchi ou
 1. ∥ `bootstrap.toml` de la chaîne : hôte `x86_64-unknown-silex`,
    `codegen-backends = ["cranelift"]` pour cette cible ; vérifier que
    LLVM n'est pas construit pour elle (sinon correctif de `bootstrap`).
-   (0.6.1)
+   (0.8.0, livré : `x.py build rustc_codegen_cranelift` ne
+   construit pas LLVM pour Silex, une fois `rust-lld` et
+   `llvm-bitcode-linker` écartés pour un compilateur hébergé sur Silex
+   par le correctif de `bootstrap`)
 2. ∥ `rustc` statique : `rustc_driver` en `rlib` pour Silex (correctif de
    `crate-type`), `rustc-main` lié statiquement ; `memmap` → `Vec`
    (`cfg(target_os = "silex")`) ; `stacker` (repli par allocation, comme
    Motor) ; `jobserver` (variante générique vérifiée). Test hôte :
-   construction ; test Silex : `rustc-version`. (0.6.2)
+   construction ; test Silex : `rustc-version`. (0.8.0, livré : correctif
+   `toolchain/compilateur/0002`, programme d'entrée
+   `toolchain/rustc-silex/main.rs` ; `stacker` sur le repli de Hermit ;
+   `jobserver` compilé tel quel ; aucun symbole de LLVM, vérifié par la
+   porte de la chaîne ; scénario `rustc-silex`)
 3. ∥ `clif-kernel` sur l'hôte : construire noyau et chargeur avec cg_clif
    (chaîne de l'hôte), `check-codegen` ; si SSE : correctif de cg_clif
    (fonctions de la cible respectées) **ou** remontée au propriétaire

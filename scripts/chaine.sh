@@ -16,13 +16,20 @@
 #    Silex, puis `cargo` ; la chaîne est liée à rustup sous le nom
 #    `pyrite` (`rustup toolchain link`), cargo compris.
 #
-# 3. avec --essais : `x.py test library/std` pour Silex, les essais
+# 3. avec --rustc : `rustc` pour Silex, construit par le `rustc` de l'étage 1
+#    (`x.py build --stage 2 rustc_codegen_cranelift --host
+#    x86_64-unknown-silex`) : les crates du compilateur et le moteur
+#    Cranelift, en `rlib` (Silex n'a pas de bibliothèque dynamique), sans
+#    LLVM ; puis liés en un seul exécutable statique avec le programme
+#    d'entrée toolchain/rustc-silex/main.rs : target/chaine/rustc-silex/bin/
+#    rustc, sans symboles (rustc-symboles à côté, avec).
+# 4. avec --essais : `x.py test library/std` pour Silex, les essais
 #    unitaires de `std` (src/) et ceux de std/tests, chaque exécutable
 #    lancé sous Silex par scripts/silex-run.sh (le `runner` de la cible),
 #    sans les essais sautés de essais/exclusions.txt (crates `std` et
 #    `stdtests`). PYRITE_SANS_KVM et PYRITE_SMP passent au `runner`.
 #
-# Usage : scripts/chaine.sh [--pose | --essais]
+# Usage : scripts/chaine.sh [--pose | --rustc | --essais]
 #         (--pose : l'étape 1 seulement)
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
 # mémoire (LLVM, rustc). Variable : PYRITE_JOBS (12 par défaut).
@@ -65,6 +72,21 @@ if [[ ! -f "$tree/.pyrite-empreinte" || "$(cat "$tree/.pyrite-empreinte")" != "$
     for patch in toolchain/compilateur/*.patch; do
         patch -s -p1 -d "$fresh" <"$patch"
     done
+    # Crates de vendor/ corrigées : Cargo y vérifie les sommes de chaque
+    # fichier ; vidées, elles ne le sont plus (la somme du paquet reste,
+    # celle du Cargo.lock).
+    python3 -I - "$fresh" toolchain/compilateur/*.patch <<'PY'
+import json, re, sys
+tree, patches = sys.argv[1], sys.argv[2:]
+crates = set()
+for patch in patches:
+    crates.update(re.findall(r"^\+\+\+ b/vendor/([^/]+)/", open(patch).read(), re.M))
+for crate in sorted(crates):
+    path = f"{tree}/vendor/{crate}/.cargo-checksum.json"
+    sums = json.load(open(path))
+    sums["files"] = {}
+    json.dump(sums, open(path, "w"))
+PY
     for patch in toolchain/patches/*.patch; do
         patch -s -p1 -d "$fresh/library" <"$patch"
     done
@@ -74,8 +96,16 @@ if [[ ! -f "$tree/.pyrite-empreinte" || "$(cat "$tree/.pyrite-empreinte")" != "$
         "$root/crates/silex-rt-std" "$tree/library/std")"
     sed -i "s|path = \"../../../crates/silex-rt-std\"|path = \"$relative\"|" "$fresh/library/std/Cargo.toml"
     mkdir -p "$tree"
-    rsync -rlpc --delete --exclude=/build --exclude=/bootstrap.toml \
-        --exclude=/.pyrite-empreinte "$fresh/" "$tree/"
+    changed="$(rsync -rlpc --delete --itemize-changes --exclude=/build \
+        --exclude=/bootstrap.toml --exclude=/.pyrite-empreinte "$fresh/" "$tree/")"
+    # Cargo ne regarde pas la date des crates de vendor/ (versions
+    # publiées, réputées immuables) : si un correctif en change une, les
+    # constructions du compilateur pour Silex, seules à s'en servir
+    # autrement, sont refaites.
+    if grep -q ' vendor/' <<<"$changed"; then
+        rm -rf "$tree/build/x86_64-unknown-linux-gnu/stage2-rustc" \
+            "$tree/build/x86_64-unknown-linux-gnu/stage2-codegen"
+    fi
     rm -rf "$fresh"
     sed "s|@RUNNER@|$root/scripts/silex-run.sh|" toolchain/bootstrap.toml >"$tree/bootstrap.toml"
     echo "$fingerprint" >"$tree/.pyrite-empreinte"
@@ -106,6 +136,38 @@ stage="$tree/build/x86_64-unknown-linux-gnu/stage1"
 cp "$tree/build/x86_64-unknown-linux-gnu/stage1-tools-bin/cargo" "$stage/bin/cargo"
 rustup toolchain link pyrite "$stage"
 rustup run pyrite rustc -vV
+
+if [[ "${1:-}" == "--rustc" ]]; then
+    # Le numéro de version de Cranelift prend la révision du dépôt git qui
+    # l'entoure : l'arbre est sous celui de Pyrite, que git ne doit pas
+    # voir (même binaire à chaque révision de Pyrite).
+    GIT_CEILING_DIRECTORIES="$tree" python3 x.py build --stage 2 \
+        rustc_codegen_cranelift -j "$jobs" \
+        --host x86_64-unknown-silex --target x86_64-unknown-silex
+    built="$tree/build/x86_64-unknown-linux-gnu"
+    deps="$built/stage2-rustc/x86_64-unknown-silex/release/deps"
+    backend="$built/stage2-codegen/x86_64-unknown-silex/release"
+    newest() { ls -t "$1"/lib"$2"-*.rlib | head -1; }
+    hash="$("$stage/bin/rustc" -vV | sed -n 's/^commit-hash: //p')"
+    mkdir -p "$work/rustc-silex/bin"
+    # Le programme d'entrée et les monomorphisations de `std` qu'il porte :
+    # sources renommées comme celles de `x.py` (`/rustc/<révision>`).
+    RUSTC_BOOTSTRAP=1 "$stage/bin/rustc" --edition 2024 --crate-type bin \
+        --crate-name rustc --target x86_64-unknown-silex \
+        -C opt-level=2 \
+        --remap-path-prefix="$tree=/rustc/$hash" \
+        --remap-path-prefix="$root/toolchain=/pyrite/toolchain" \
+        -L "dependency=$deps" -L "dependency=$backend/deps" \
+        --extern "rustc_driver=$(newest "$deps" rustc_driver)" \
+        --extern "rustc_interface=$(newest "$deps" rustc_interface)" \
+        --extern "rustc_codegen_cranelift=$backend/librustc_codegen_cranelift.rlib" \
+        "$root/toolchain/rustc-silex/main.rs" -o "$work/rustc-silex/rustc-symboles"
+    # Livré sans ses symboles ; la copie qui les garde sert aux
+    # vérifications (aucun symbole de LLVM, scripts/porte-chaine.sh).
+    strip -o "$work/rustc-silex/bin/rustc" "$work/rustc-silex/rustc-symboles"
+    ls -l "$work/rustc-silex/bin/rustc"
+    exit 0
+fi
 [[ "${1:-}" == "--essais" ]] || exit 0
 
 # Ce qu'emploie le `runner` : Basalte et `ardoised` construits, le lanceur

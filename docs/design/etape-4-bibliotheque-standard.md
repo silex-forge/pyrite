@@ -457,6 +457,14 @@ x86_64-unknown-silex. Pour chaque exécutable d'essai, l'exécuteur :
 - `pyrite-banc --relais run` rend les lignes du lanceur sur la sortie
   standard et finit avec ce code : Cargo voit l'issue comme sur l'hôte.
 
+Depuis 0.8.0, un gros programme (le `rustc` pour Silex de la chaîne,
+étape 5, 11.2) a de quoi tenir : `PYRITE_MEMOIRE` (Mio de la machine,
+`pyrite-banc --memoire`), `PYRITE_RESERVE` et `PYRITE_QUOTA` (réserve du
+système et quota du lanceur dans le manifeste) et `PYRITE_QUOTA_ENFANT`
+(quota de `test`, passé au lanceur en tête de ses arguments sous la forme
+`pyrite-lanceur:quota=<octets>`, qu'il retire) ; sans elles, rien ne
+change.
+
 Sous émulation, la machine de l'exécuteur a un processeur `max` qui se
 dit Intel (`pyrite-banc --processeur-emule`) : le `max` de QEMU se dit
 AMD de famille 6, et `getrandom` refuse le `RDRAND` des AMD d'avant la

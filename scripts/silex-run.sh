@@ -13,7 +13,11 @@
 # machine n'a pas fini comme prévu).
 #
 # Variables : PYRITE_SANS_KVM=1 (émulation pure), PYRITE_SMP (cœurs,
-# 1 par défaut), PYRITE_DELAI (secondes, 600 par défaut).
+# 1 par défaut), PYRITE_DELAI (secondes, 600 par défaut), PYRITE_MEMOIRE
+# (Mio de la machine, défaut de `gres-banc` sinon), PYRITE_QUOTA (quota du
+# lanceur, 160M par défaut), PYRITE_QUOTA_ENFANT (octets du programme
+# essayé, pris sur celui du lanceur ; 128 Mio par défaut) et
+# PYRITE_RESERVE (réserve du système, 200M par défaut).
 #
 # Prérequis (posés par scripts/std.sh --test) : Basalte et `ardoised`
 # construits, `pyrite-lanceur` construit pour la cible.
@@ -66,7 +70,11 @@ mkdir -p "$work/esp"
 
 # Arguments : longueur sur 4 octets (petit-boutiste), puis séparés par un
 # octet nul ; la section garde sa taille (4096 octets).
-python3 -I - "$work/args.bin" "$@" <<'PY'
+# Le quota du programme essayé, s'il est donné, passe en tête, sous une
+# forme que le lanceur retire.
+quota_args=()
+[[ -n "${PYRITE_QUOTA_ENFANT:-}" ]] && quota_args=("pyrite-lanceur:quota=$PYRITE_QUOTA_ENFANT")
+python3 -I - "$work/args.bin" "${quota_args[@]}" "$@" <<'PY'
 import struct, sys
 out, args = sys.argv[1], sys.argv[2:]
 body = b"\0".join(a.encode() for a in args)
@@ -77,10 +85,10 @@ open(out, "wb").write(data.ljust(4096, b"\0"))
 PY
 objcopy --update-section .pyrite_args="$work/args.bin" "$launcher" "$work/pyrite-lanceur"
 
-cat >"$work/run.silex" <<'MANIFEST'
-# Exécuteur de Pyrite : `pyrite-lanceur` lance `test` (scripts/silex-run.sh).
+cat >"$work/run.silex" <<MANIFEST
+# Exécuteur de Pyrite : \`pyrite-lanceur\` lance \`test\` (scripts/silex-run.sh).
 [system]
-reserve = 200M
+reserve = ${PYRITE_RESERVE:-200M}
 
 [fs]
 source = boot:ardoised
@@ -93,7 +101,7 @@ restart = 5/30s
 source = boot:pyrite-lanceur
 after = [fs]
 caps = [endpoint:fs+give, log:rate=8K+give, boot-image]
-quota = 160M
+quota = ${PYRITE_QUOTA:-160M}
 priority = service
 restart = never
 role = check
@@ -120,6 +128,7 @@ args=(--esp "$work/esp" --travail "$work" --sortie 33 --relais run
 # `max` de QEMU se dit AMD de famille 6, que `getrandom` écarte.
 args+=(--processeur-emule "max,la57=off,vendor=GenuineIntel")
 [[ "${PYRITE_SANS_KVM:-0}" == 1 ]] && args+=(--sans-kvm)
+[[ -n "${PYRITE_MEMOIRE:-}" ]] && args+=(--memoire "$PYRITE_MEMOIRE")
 (cd "$root" && cargo build -q --locked -p pyrite-banc)
 # Le dossier de travail (image, ESP, journal de la machine) n'est gardé
 # qu'en cas d'échec : chaque exécutable d'essai en a un, et leurs noms

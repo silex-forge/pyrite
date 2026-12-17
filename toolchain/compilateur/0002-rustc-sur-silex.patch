@@ -1,0 +1,393 @@
+diff --git a/compiler/rustc_codegen_cranelift/Cargo.toml b/compiler/rustc_codegen_cranelift/Cargo.toml
+index 6707557..ef55ac9 100644
+--- a/compiler/rustc_codegen_cranelift/Cargo.toml
++++ b/compiler/rustc_codegen_cranelift/Cargo.toml
+@@ -4,7 +4,9 @@ version = "0.1.0"
+ edition = "2024"
+ 
+ [lib]
+-crate-type = ["dylib"]
++# Silex : `rlib` aussi, liée statiquement à `rustc` (pas de bibliothèque
++# dynamique sur Silex).
++crate-type = ["dylib", "rlib"]
+ 
+ [dependencies]
+ # These have to be in sync with each other
+diff --git a/compiler/rustc_codegen_cranelift/src/lib.rs b/compiler/rustc_codegen_cranelift/src/lib.rs
+index cbbb0cc..76d8731 100644
+--- a/compiler/rustc_codegen_cranelift/src/lib.rs
++++ b/compiler/rustc_codegen_cranelift/src/lib.rs
+@@ -29,6 +29,9 @@ extern crate rustc_symbol_mangling;
+ extern crate rustc_target;
+ 
+ // This prevents duplicating functions and statics that are already part of the host rustc process.
++// Silex : moteur lié statiquement à `rustc` par son programme d'entrée, qui
++// apporte `rustc_driver` lui-même.
++#[cfg(not(target_os = "silex"))]
+ #[allow(unused_extern_crates)]
+ extern crate rustc_driver;
+ 
+diff --git a/compiler/rustc_data_structures/Cargo.toml b/compiler/rustc_data_structures/Cargo.toml
+index f358fff..951191a 100644
+--- a/compiler/rustc_data_structures/Cargo.toml
++++ b/compiler/rustc_data_structures/Cargo.toml
+@@ -50,7 +50,8 @@ features = [
+ libc = "0.2"
+ # tidy-alphabetical-end
+ 
+-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
++# Silex : pas de projection de fichiers, `Mmap` lit le fichier dans un `Vec`.
++[target.'cfg(not(any(target_arch = "wasm32", target_os = "silex")))'.dependencies]
+ # tidy-alphabetical-start
+ memmap2 = "0.2.1"
+ # tidy-alphabetical-end
+diff --git a/compiler/rustc_data_structures/src/memmap.rs b/compiler/rustc_data_structures/src/memmap.rs
+index d64a586..cd62570 100644
+--- a/compiler/rustc_data_structures/src/memmap.rs
++++ b/compiler/rustc_data_structures/src/memmap.rs
+@@ -3,13 +3,13 @@ use std::io;
+ use std::ops::{Deref, DerefMut};
+ 
+ /// A trivial wrapper for [`memmap2::Mmap`] (or `Vec<u8>` on WASM).
+-#[cfg(not(any(miri, target_arch = "wasm32")))]
++#[cfg(not(any(miri, target_arch = "wasm32", target_os = "silex")))]
+ pub struct Mmap(memmap2::Mmap);
+ 
+-#[cfg(any(miri, target_arch = "wasm32"))]
++#[cfg(any(miri, target_arch = "wasm32", target_os = "silex"))]
+ pub struct Mmap(Vec<u8>);
+ 
+-#[cfg(not(any(miri, target_arch = "wasm32")))]
++#[cfg(not(any(miri, target_arch = "wasm32", target_os = "silex")))]
+ impl Mmap {
+     /// # Safety
+     ///
+@@ -29,7 +29,7 @@ impl Mmap {
+     }
+ }
+ 
+-#[cfg(any(miri, target_arch = "wasm32"))]
++#[cfg(any(miri, target_arch = "wasm32", target_os = "silex"))]
+ impl Mmap {
+     #[inline]
+     pub unsafe fn map(mut file: File) -> io::Result<Self> {
+@@ -56,13 +56,13 @@ impl AsRef<[u8]> for Mmap {
+     }
+ }
+ 
+-#[cfg(not(any(miri, target_arch = "wasm32")))]
++#[cfg(not(any(miri, target_arch = "wasm32", target_os = "silex")))]
+ pub struct MmapMut(memmap2::MmapMut);
+ 
+-#[cfg(any(miri, target_arch = "wasm32"))]
++#[cfg(any(miri, target_arch = "wasm32", target_os = "silex"))]
+ pub struct MmapMut(Vec<u8>);
+ 
+-#[cfg(not(any(miri, target_arch = "wasm32")))]
++#[cfg(not(any(miri, target_arch = "wasm32", target_os = "silex")))]
+ impl MmapMut {
+     #[inline]
+     pub fn map_anon(len: usize) -> io::Result<Self> {
+@@ -82,7 +82,7 @@ impl MmapMut {
+     }
+ }
+ 
+-#[cfg(any(miri, target_arch = "wasm32"))]
++#[cfg(any(miri, target_arch = "wasm32", target_os = "silex"))]
+ impl MmapMut {
+     #[inline]
+     pub fn map_anon(len: usize) -> io::Result<Self> {
+diff --git a/compiler/rustc_driver/Cargo.toml b/compiler/rustc_driver/Cargo.toml
+index 5190971..ac26fc3 100644
+--- a/compiler/rustc_driver/Cargo.toml
++++ b/compiler/rustc_driver/Cargo.toml
+@@ -4,7 +4,9 @@ version = "0.0.0"
+ edition = "2024"
+ 
+ [lib]
+-crate-type = ["dylib"]
++# Silex n'a pas de bibliothèque dynamique : `rustc` y est lié
++# statiquement, depuis la `rlib` (la `dylib` reste pour les autres hôtes).
++crate-type = ["dylib", "rlib"]
+ 
+ [dependencies]
+ # tidy-alphabetical-start
+diff --git a/compiler/rustc_driver_impl/Cargo.toml b/compiler/rustc_driver_impl/Cargo.toml
+index 10e1b19..27d442e 100644
+--- a/compiler/rustc_driver_impl/Cargo.toml
++++ b/compiler/rustc_driver_impl/Cargo.toml
+@@ -50,7 +50,8 @@ features = [
+     "Win32_System_Diagnostics_Debug",
+ ]
+ 
+-[target.'cfg(not(target_family = "wasm"))'.dependencies]
++# Silex : pas de signaux.
++[target.'cfg(not(any(target_family = "wasm", target_os = "silex")))'.dependencies]
+ # tidy-alphabetical-start
+ ctrlc = "3.4.4"
+ # tidy-alphabetical-end
+diff --git a/compiler/rustc_driver_impl/src/lib.rs b/compiler/rustc_driver_impl/src/lib.rs
+index bb9c63d..1a4a012 100644
+--- a/compiler/rustc_driver_impl/src/lib.rs
++++ b/compiler/rustc_driver_impl/src/lib.rs
+@@ -1645,7 +1645,7 @@ pub fn init_logger_with_additional_layer<F, T>(
+ /// Install our usual `ctrlc` handler, which sets [`rustc_const_eval::CTRL_C_RECEIVED`].
+ /// Making this handler optional lets tools can install a different handler, if they wish.
+ pub fn install_ctrlc_handler() {
+-    #[cfg(all(not(miri), not(target_family = "wasm")))]
++    #[cfg(all(not(miri), not(target_family = "wasm"), not(target_os = "silex")))]
+     ctrlc::set_handler(move || {
+         // Indicate that we have been signaled to stop, then give the rest of the compiler a bit of
+         // time to check CTRL_C_RECEIVED and run its own shutdown logic, but after a short amount
+@@ -1656,6 +1656,9 @@ pub fn install_ctrlc_handler() {
+         std::process::exit(1);
+     })
+     .expect("Unable to install ctrlc handler");
++    // Silex : pas de signaux, rien à installer.
++    #[cfg(target_os = "silex")]
++    let _ = &rustc_const_eval::CTRL_C_RECEIVED;
+ }
+ 
+ pub fn main() -> ExitCode {
+diff --git a/compiler/rustc_fs_util/src/lib.rs b/compiler/rustc_fs_util/src/lib.rs
+index e21da4c..48df08b 100644
+--- a/compiler/rustc_fs_util/src/lib.rs
++++ b/compiler/rustc_fs_util/src/lib.rs
+@@ -1,3 +1,5 @@
++// Silex : `path_to_c_string` n'y existe pas (ni Unix ni Windows).
++#[cfg_attr(target_os = "silex", allow(unused_imports))]
+ use std::ffi::{CString, OsStr};
+ use std::path::{Path, PathBuf, absolute};
+ use std::{fs, io};
+diff --git a/compiler/rustc_interface/src/util.rs b/compiler/rustc_interface/src/util.rs
+index 24b23cc..4035f46 100644
+--- a/compiler/rustc_interface/src/util.rs
++++ b/compiler/rustc_interface/src/util.rs
+@@ -326,6 +326,14 @@ fn load_backend_from_dylib(early_dcx: &EarlyDiagCtxt, path: &Path) -> MakeBacken
+ /// Get the codegen backend based on the name and specified sysroot.
+ ///
+ /// A name of `None` indicates that the default backend should be used.
++/// Silex : moteur de génération de code lié statiquement à `rustc` (pas de
++/// bibliothèque dynamique), inscrit par le programme d'entrée avant
++/// `rustc_driver::main` ; il sert quand le moteur demandé, ou celui par
++/// défaut, porte son nom.
++#[cfg(target_os = "silex")]
++pub static STATIC_CODEGEN_BACKEND: OnceLock<(&'static str, fn() -> Box<dyn CodegenBackend>)> =
++    OnceLock::new();
++
+ pub fn get_codegen_backend(
+     early_dcx: &EarlyDiagCtxt,
+     sysroot: &Sysroot,
+@@ -340,6 +348,13 @@ pub fn get_codegen_backend(
+             .or(option_env!("CFG_DEFAULT_CODEGEN_BACKEND"))
+             .unwrap_or("dummy");
+ 
++        #[cfg(target_os = "silex")]
++        if let Some(&(name, make)) = STATIC_CODEGEN_BACKEND.get()
++            && backend == name
++        {
++            return make;
++        }
++
+         match backend {
+             filename if filename.contains('.') => {
+                 load_backend_from_dylib(early_dcx, filename.as_ref())
+diff --git a/compiler/rustc_metadata/Cargo.toml b/compiler/rustc_metadata/Cargo.toml
+index 3a70ee1..e68157f 100644
+--- a/compiler/rustc_metadata/Cargo.toml
++++ b/compiler/rustc_metadata/Cargo.toml
+@@ -6,7 +6,6 @@ edition = "2024"
+ [dependencies]
+ # tidy-alphabetical-start
+ bitflags = "2.4.1"
+-libloading = "0.8.0"
+ odht = { version = "0.3.1", features = ["nightly"] }
+ rustc_abi = { path = "../rustc_abi" }
+ rustc_ast = { path = "../rustc_ast" }
+@@ -37,3 +36,7 @@ tracing = "0.1"
+ # tidy-alphabetical-start
+ libc = "0.2"
+ # tidy-alphabetical-end
++
++# Silex : aucun chargement dynamique.
++[target.'cfg(not(target_os = "silex"))'.dependencies]
++libloading = "0.8.0"
+diff --git a/compiler/rustc_metadata/src/creader.rs b/compiler/rustc_metadata/src/creader.rs
+index f36485c..e7983bc 100644
+--- a/compiler/rustc_metadata/src/creader.rs
++++ b/compiler/rustc_metadata/src/creader.rs
+@@ -1,8 +1,11 @@
+ //! Validates all used crates and extern libraries and loads their metadata
+ 
++// Silex : seulement pour le chargement dynamique, absent.
++#[cfg_attr(target_os = "silex", allow(unused_imports))]
+ use std::error::Error;
+ use std::path::Path;
+ use std::str::FromStr;
++#[cfg_attr(target_os = "silex", allow(unused_imports))]
+ use std::time::Duration;
+ use std::{cmp, env, iter};
+ 
+@@ -14,6 +17,7 @@ use rustc_data_structures::svh::Svh;
+ use rustc_data_structures::sync::{self, FreezeReadGuard, FreezeWriteGuard};
+ use rustc_data_structures::unord::UnordMap;
+ use rustc_expand::base::SyntaxExtension;
++#[cfg_attr(target_os = "silex", allow(unused_imports))]
+ use rustc_fs_util::try_canonicalize;
+ use rustc_hir as hir;
+ use rustc_hir::def_id::{CrateNum, LOCAL_CRATE, LocalDefId, StableCrateId};
+@@ -1381,10 +1385,12 @@ fn fn_spans(krate: &ast::Crate, name: Symbol) -> Vec<Span> {
+     f.spans
+ }
+ 
++#[cfg(not(target_os = "silex"))]
+ fn format_dlopen_err(e: &(dyn std::error::Error + 'static)) -> String {
+     e.sources().map(|e| format!(": {e}")).collect()
+ }
+ 
++#[cfg(not(target_os = "silex"))]
+ fn attempt_load_dylib(path: &Path) -> Result<libloading::Library, libloading::Error> {
+     #[cfg(target_os = "aix")]
+     if let Some(ext) = path.extension()
+@@ -1408,6 +1414,7 @@ fn attempt_load_dylib(path: &Path) -> Result<libloading::Library, libloading::Er
+     unsafe { libloading::Library::new(&path) }
+ }
+ 
++#[cfg(not(target_os = "silex"))]
+ // On Windows the compiler would sometimes intermittently fail to open the
+ // proc-macro DLL with `Error::LoadLibraryExW`. It is suspected that something in the
+ // system still holds a lock on the file, so we retry a few times before calling it
+@@ -1475,6 +1482,20 @@ impl From<DylibError> for CrateError {
+     }
+ }
+ 
++/// Silex : aucun chargement dynamique (macros procédurales et moteurs de
++/// génération de code sont liés à `rustc` ou lancés à part).
++#[cfg(target_os = "silex")]
++pub unsafe fn load_symbol_from_dylib<T: Copy>(
++    path: &Path,
++    _sym_name: &str,
++) -> Result<T, DylibError> {
++    Err(DylibError::DlOpen(
++        path.display().to_string(),
++        "dynamic libraries are not supported on Silex".to_string(),
++    ))
++}
++
++#[cfg(not(target_os = "silex"))]
+ pub unsafe fn load_symbol_from_dylib<T: Copy>(
+     path: &Path,
+     sym_name: &str,
+diff --git a/compiler/rustc_metadata/src/lib.rs b/compiler/rustc_metadata/src/lib.rs
+index 1dff574..ed64bec 100644
+--- a/compiler/rustc_metadata/src/lib.rs
++++ b/compiler/rustc_metadata/src/lib.rs
+@@ -1,6 +1,7 @@
+ // tidy-alphabetical-start
+ #![allow(internal_features)]
+-#![feature(error_iter)]
++// Silex : `error_iter` ne sert qu'au chargement dynamique, absent.
++#![cfg_attr(not(target_os = "silex"), feature(error_iter))]
+ #![feature(file_buffered)]
+ #![feature(gen_blocks)]
+ #![feature(macro_metavar_expr)]
+diff --git a/compiler/rustc_session/src/filesearch.rs b/compiler/rustc_session/src/filesearch.rs
+index 12b294e..c7ca069 100644
+--- a/compiler/rustc_session/src/filesearch.rs
++++ b/compiler/rustc_session/src/filesearch.rs
+@@ -3,6 +3,8 @@
+ use std::path::{Path, PathBuf};
+ use std::{env, fs};
+ 
++// Silex : pas de chemin de la bibliothèque du compilateur à canonicaliser.
++#[cfg_attr(target_os = "silex", allow(unused_imports))]
+ use rustc_fs_util::try_canonicalize;
+ use rustc_target::spec::Target;
+ 
+@@ -184,6 +186,13 @@ fn current_dll_path() -> Result<PathBuf, String> {
+     Err("current_dll_path is not supported on WASI".to_string())
+ }
+ 
++// Silex : `rustc` est lié statiquement, sans bibliothèque à situer ; la
++// racine vient de `--sysroot` ou du nom sous lequel il est lancé.
++#[cfg(target_os = "silex")]
++fn current_dll_path() -> Result<PathBuf, String> {
++    Err("current_dll_path is not supported on Silex".to_string())
++}
++
+ /// This function checks if sysroot is found using env::args().next(), and if it
+ /// is not found, finds sysroot from current rustc_driver dll.
+ pub(crate) fn default_sysroot() -> PathBuf {
+@@ -251,6 +260,17 @@ pub(crate) fn default_sysroot() -> PathBuf {
+         rustlib_path.exists().then_some(p)
+     }
+ 
++    // Silex : la chaîne est donnée au compilateur en lecture seule sous
++    // `/toolchain` (conception de l'étape 5 de Pyrite, 3) ; `--sysroot`
++    // reste possible.
++    #[cfg(target_os = "silex")]
++    return PathBuf::from(SILEX_SYSROOT);
++
++    #[cfg_attr(target_os = "silex", allow(unreachable_code))]
+     from_env_args_next()
+         .unwrap_or_else(|| default_from_rustc_driver_dll().expect("Failed finding sysroot"))
+ }
++
++/// Racine par défaut de la chaîne sur Silex.
++#[cfg(target_os = "silex")]
++const SILEX_SYSROOT: &str = "/toolchain";
+diff --git a/vendor/getrandom-0.3.3/src/backends.rs b/vendor/getrandom-0.3.3/src/backends.rs
+index 2c539df..2ba7eb9 100644
+--- a/vendor/getrandom-0.3.3/src/backends.rs
++++ b/vendor/getrandom-0.3.3/src/backends.rs
+@@ -161,6 +161,12 @@ cfg_if! {
+     } else if #[cfg(windows)] {
+         mod windows;
+         pub use windows::*;
++    } else if #[cfg(all(target_os = "silex", target_arch = "x86_64"))] {
++        // Silex (Pyrite, correctif local) : le noyau Basalte n'a pas de
++        // source d'aléa ; `rdrand` comme la `std` de Silex, erreur sans
++        // lui.
++        mod rdrand;
++        pub use rdrand::*;
+     } else if #[cfg(all(target_arch = "x86_64", target_env = "sgx"))] {
+         mod rdrand;
+         pub use rdrand::*;
+diff --git a/vendor/stacker-0.1.21/src/lib.rs b/vendor/stacker-0.1.21/src/lib.rs
+index ee5803c..1943eba 100644
+--- a/vendor/stacker-0.1.21/src/lib.rs
++++ b/vendor/stacker-0.1.21/src/lib.rs
+@@ -135,11 +135,13 @@ fn set_stack_limit(l: Option<usize>) {
+ 
+ psm_stack_manipulation! {
+     yes {
+-        #[cfg(not(any(target_arch = "wasm32",target_os = "hermit")))]
++        // Silex (Pyrite) : ni mmap ni libc, la pile de secours vient de
++        // l'allocateur, comme sous Hermit.
++        #[cfg(not(any(target_arch = "wasm32",target_os = "hermit", target_os = "silex")))]
+         #[path = "mmap_stack_restore_guard.rs"]
+         mod stack_restore_guard;
+ 
+-        #[cfg(any(target_arch = "wasm32",target_os = "hermit"))]
++        #[cfg(any(target_arch = "wasm32",target_os = "hermit", target_os = "silex"))]
+         #[path = "alloc_stack_restore_guard.rs"]
+         mod stack_restore_guard;
+ 
+diff --git a/vendor/target-lexicon-0.13.4/build.rs b/vendor/target-lexicon-0.13.4/build.rs
+index 3375d89..9c8adac 100644
+--- a/vendor/target-lexicon-0.13.4/build.rs
++++ b/vendor/target-lexicon-0.13.4/build.rs
+@@ -48,6 +48,13 @@ fn main() {
+         env::var_os("OUT_DIR").expect("The OUT_DIR environment variable must be set"),
+     );
+     let target = env::var("TARGET").expect("The TARGET environment variable must be set");
++    // Silex : inconnu de target-lexicon ; même processeur et même format que
++    // `x86_64-unknown-none` (cible LLVM de Silex).
++    let target = if target == "x86_64-unknown-silex" {
++        "x86_64-unknown-none".to_string()
++    } else {
++        target
++    };
+     let triple =
+         Triple::from_str(&target).unwrap_or_else(|_| panic!("Invalid target name: '{}'", target));
+     let out = File::create(out_dir.join("host.rs")).expect("error creating host.rs");
