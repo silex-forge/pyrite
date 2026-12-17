@@ -1,0 +1,68 @@
+--- a/compiler/rustc_codegen_cranelift/Cargo.toml
++++ b/compiler/rustc_codegen_cranelift/Cargo.toml
+@@ -52,7 +52,9 @@
+ # Pyrite : le dérouleur de piles est en service (Silex : `panic = unwind`,
+ # `catch_unwind` qui rattrape, destructeurs lancés pendant une panique ;
+ # sans lui, une macro procédurale qui panique tue son processus).
+-default = ["unwinding"]
++# Pyrite : les opérandes `sym` de `asm!` et `global_asm!` (le code de
++# noyau en emploie), assemblés par `silex-as` sous Silex.
++default = ["unwinding", "inline_asm_sym"]
+ 
+ [package.metadata.rust-analyzer]
+ rustc_private = true
+--- a/compiler/rustc_codegen_cranelift/src/global_asm.rs
++++ b/compiler/rustc_codegen_cranelift/src/global_asm.rs
+@@ -162,6 +162,8 @@
+ #[derive(Debug)]
+ pub(crate) struct GlobalAsmConfig {
+     assembler: PathBuf,
++    /// La racine de la chaîne (Silex : `silex-as` est dans son `bin`).
++    sysroot: PathBuf,
+     target: String,
+     pub(crate) output_filenames: Arc<OutputFilenames>,
+ }
+@@ -170,6 +172,7 @@
+     pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+         GlobalAsmConfig {
+             assembler: crate::toolchain::get_toolchain_binary(tcx.sess, "as"),
++            sysroot: tcx.sess.opts.sysroot.path().to_path_buf(),
+             target: match &tcx.sess.opts.target_triple {
+                 rustc_target::spec::TargetTuple::TargetTuple(triple) => triple.clone(),
+                 rustc_target::spec::TargetTuple::TargetJson { path_for_rustdoc, .. } => {
+@@ -204,6 +207,35 @@
+         ".asm",
+     );
+ 
++    // Silex : ni `as` ni LLVM ; l'assembleur de Silex, `silex-as`, dans
++    // le dossier `bin` de la racine de la chaîne (`/toolchain/bin`), lit le
++    // texte sur son entrée (syntaxe Intel de GNU as) et écrit l'objet.
++    if cfg!(target_os = "silex") {
++        let assembler = config.sysroot.join("bin").join("silex-as");
++        let mut child = Command::new(&assembler)
++            .arg("-o")
++            .arg(&global_asm_object_file)
++            .stdin(Stdio::piped())
++            .stderr(Stdio::piped())
++            .spawn()
++            .map_err(|e| format!("cannot run `{}`: {e}", assembler.display()))?;
++        let mut stdin = child.stdin.take().ok_or("silex-as: no stdin")?;
++        let written = stdin.write_all(global_asm.as_bytes());
++        drop(stdin);
++        let output = child.wait_with_output().map_err(|e| format!("silex-as: {e}"))?;
++        if let Err(e) = written {
++            return Err(format!("silex-as: {e}"));
++        }
++        if !output.status.success() {
++            return Err(format!(
++                "silex-as failed ({}): {}",
++                output.status,
++                String::from_utf8_lossy(&output.stderr).trim_end()
++            ));
++        }
++        return Ok(Some(global_asm_object_file));
++    }
++
+     // Assemble `global_asm`
+     if option_env!("CG_CLIF_FORCE_GNU_AS").is_some() {
+         let mut child = Command::new(&config.assembler)

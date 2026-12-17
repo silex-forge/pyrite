@@ -107,6 +107,9 @@ static STDOUT_PIPE: SetOnce<PipeEnd> = SetOnce::new();
 static STDERR_PIPE: SetOnce<PipeEnd> = SetOnce::new();
 static STDOUT_NULL: AtomicBool = AtomicBool::new(false);
 static STDERR_NULL: AtomicBool = AtomicBool::new(false);
+/// Les tuyaux `stdin` et `stdout` ont été pris par [`take_stdio`] : la
+/// sortie standard va alors à la sortie d'erreur, l'entrée est vide.
+static STDIO_TAKEN: AtomicBool = AtomicBool::new(false);
 
 /// Borne du tas de `std` : 1 Gio d'adresses, pris par tranches de 2 Mio à
 /// la demande. Provisoire : la conception (É4, 4) vise 64 Gio d'adresses
@@ -490,6 +493,10 @@ enum Sink {
 }
 
 fn sink(stream: Stream) -> Sink {
+    let stream = match stream {
+        Stream::Out if STDIO_TAKEN.load(Ordering::Relaxed) => Stream::Err,
+        other => other,
+    };
     let (pipe, null) = match stream {
         Stream::Out => (&STDOUT_PIPE, &STDOUT_NULL),
         Stream::Err => (&STDERR_PIPE, &STDERR_NULL),
@@ -540,7 +547,23 @@ pub fn flush_stream(stream: Stream) -> Result<(), StreamError> {
 /// Lit l'entrée standard : le tuyau `stdin` que le lanceur a relié, 0
 /// (fin) sans lui. Capacités : celles de [`PipeEnd::read`].
 pub fn read_stdin(buf: &mut [u8]) -> usize {
+    if STDIO_TAKEN.load(Ordering::Relaxed) {
+        return 0;
+    }
     STDIN_PIPE.get().map_or(0, |end| end.read(buf))
+}
+
+/// Prend pour soi les tuyaux `stdin` et `stdout` que le lanceur a reliés :
+/// ils portent dès lors un protocole (le pont d'une macro procédurale et
+/// `rustc`), que plus rien d'autre ne lit ni n'écrit. La sortie standard
+/// (`print!`, `io::stdout()`) va désormais à la sortie d'erreur, l'entrée
+/// standard est vide. `None` si l'un des deux flux n'est pas un tuyau, ou
+/// au second appel. Aucun appel au noyau.
+#[must_use]
+pub fn take_stdio() -> Option<(&'static PipeEnd, &'static PipeEnd)> {
+    let (input, output) = (STDIN_PIPE.get()?, STDOUT_PIPE.get()?);
+    // Une seule fois : celui qui pose le drapeau a les tuyaux.
+    (!STDIO_TAKEN.swap(true, Ordering::Relaxed)).then_some((input, output))
 }
 
 /// Ferme les bouts de tuyau des flux standard : le parent voit la fin.

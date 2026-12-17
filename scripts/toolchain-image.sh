@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fabrique le volume de la chaîne sous Silex : un volume Ardoise dont le
 # dossier `toolchain` porte `bin/rustc` (scripts/chaine.sh --rustc),
-# `bin/wild` (l'éditeur de liens, toolchain/wild, construit ici) et ce
+# `bin/wild` (l'éditeur de liens, toolchain/wild, construit ici),
+# `bin/silex-as` (l'assembleur, toolchain/silex-as, construit ici) et ce
 # que `rustc` lit sous `/toolchain` (sa racine par défaut, le `sysroot`) :
 # les bibliothèques de la cible `lib/rustlib/x86_64-unknown-silex/lib/`
 # (`*.rlib`, `*.rmeta`) de la chaîne (scripts/chaine.sh). `pyrite-toolchaind`
@@ -34,7 +35,9 @@ rustc_silex=target/chaine/rustc-silex/bin/rustc
 # construit pour la cible par la voie légère.
 scripts/crates.sh >/dev/null
 scripts/std.sh toolchain/wild >/dev/null
+scripts/std.sh toolchain/silex-as >/dev/null
 wild=target/exemples/$target/release/wild
+assembler=target/exemples/$target/release/silex-as
 scripts/ardoise.sh
 CARGO_TARGET_DIR="$root/target/ardoise-hote" \
     cargo build -q --manifest-path target/ardoise/Cargo.toml --locked --release -p ardoise
@@ -51,6 +54,7 @@ tr '\0' '\n' <"$stamp" | sed -n 's|^t.*/||p' | grep -E '\.(rlib|rmeta)$' |
 mkdir -p "$tree/toolchain/bin"
 cp "$rustc_silex" "$tree/toolchain/bin/rustc"
 cp "$wild" "$tree/toolchain/bin/wild"
+cp "$assembler" "$tree/toolchain/bin/silex-as"
 out="target/chaine/toolchain.img"
 rm -f "$out"
 # Taille : les fichiers en blocs de 4 Kio, un huitième de plus pour les
@@ -59,4 +63,4 @@ rm -f "$out"
 blocks=$(($(du -s --block-size=4096 "$tree" | cut -f1) * 9 / 8 + 1024))
 target/ardoise-hote/release/ardoise mkfs "$tree" "$out" --blocks "$blocks" \
     --uuid 70797269746574746f6f6c636861696e --time 0 >/dev/null
-echo "toolchain-image : $out ($(du -h "$out" | cut -f1), $(ls "$dest" | wc -l) bibliothèques, bin/rustc et bin/wild)"
+echo "toolchain-image : $out ($(du -h "$out" | cut -f1), $(ls "$dest" | wc -l) bibliothèques, bin/rustc, bin/wild et bin/silex-as)"

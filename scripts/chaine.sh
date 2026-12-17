@@ -24,7 +24,8 @@
 #    d'entrée toolchain/rustc-silex/main.rs : target/chaine/rustc-silex/bin/
 #    rustc, sans symboles (rustc-symboles à côté, avec).
 # 4. avec --essais : `x.py test library/std` pour Silex, les essais
-#    unitaires de `std` (src/) et ceux de std/tests, chaque exécutable
+#    unitaires de `std` (src/) et ceux de std/tests, puis ceux de
+#    `proc_macro` (le protocole des macros lancées à part), chaque exécutable
 #    lancé sous Silex par scripts/silex-run.sh (le `runner` de la cible),
 #    sans les essais sautés de essais/exclusions.txt (crates `std` et
 #    `stdtests`). PYRITE_SANS_KVM et PYRITE_SMP passent au `runner`.
@@ -184,3 +185,5 @@ while read -r skipped; do
 done < <(awk '($1 == "std" || $1 == "stdtests") && $2 == "saute" { print $3 }' "$root/essais/exclusions.txt")
 python3 x.py test --stage 1 library/std --target x86_64-unknown-silex --no-doc \
     -j "$jobs" --no-fail-fast "${skips[@]}"
+python3 x.py test --stage 1 library/proc_macro --target x86_64-unknown-silex --no-doc \
+    -j "$jobs" --no-fail-fast

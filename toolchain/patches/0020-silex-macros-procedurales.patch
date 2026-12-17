@@ -62,10 +62,10 @@ index 72f4e2d..7d3c5e6 100644
  #[forbid(unsafe_code)]
 diff --git a/proc_macro/src/bridge/remote.rs b/proc_macro/src/bridge/remote.rs
 new file mode 100644
-index 0000000..dc4341a
+index 0000000..fc71c9c
 --- /dev/null
 +++ b/proc_macro/src/bridge/remote.rs
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,561 @@
 +//! Silex : macros procédurales dans un processus à part.
 +//!
 +//! Silex ne charge pas de bibliothèque dynamique : une crate `proc-macro`
@@ -81,19 +81,32 @@ index 0000000..dc4341a
 +//!   lieu d'un appel de fonction.
 +//!
 +//! Trames : une étiquette (un octet), la longueur (u64 petit-boutiste),
-+//! la charge. `rustc` → macro : `I` (un octet `force_show_panics`, puis
-+//! l'entrée du pont), `R` (réponse à une requête). Macro → `rustc` : `L`
-+//! (liste), `D` (requête au serveur), `O` (sortie du pont). Une macro qui
-+//! meurt, se tait ou répond hors protocole devient une panique de la
-+//! macro, que `rustc` rapporte : jamais une panique de `rustc`.
++//! la charge ; 1 Gio au plus, refusé avant toute lecture de la charge.
++//! `rustc` → macro : `I` (un octet `force_show_panics`, puis l'entrée du
++//! pont), `R` (réponse à une requête). Macro → `rustc` : `L` (liste), `D`
++//! (requête au serveur), `O` (sortie du pont). Une macro qui meurt, se
++//! tait, répond hors protocole (trame tronquée, trop longue, inattendue)
++//! ou dépasse son échéance devient une panique de la macro, que `rustc`
++//! rapporte : jamais une panique de `rustc`.
 +//!
-+//! La macro ne doit pas écrire sur sa sortie standard (elle porte le
-+//! pont) ; sa sortie d'erreur est recopiée sur celle de `rustc`, et citée
-+//! quand elle échoue.
++//! La macro est lancée **sans rien de `rustc`** (`CommandExt::sandbox`) :
++//! ni journal, ni service de fichiers, ni espace de noms ; seulement ses
++//! trois tuyaux, son environnement et son quota (celui des enfants de
++//! `rustc`, `SILEX_CHILD_QUOTA`). Elle a une échéance :
++//! `SILEX_PROC_MACRO_DEADLINE` secondes (600 par défaut) depuis son
++//! lancement ; au-delà, `rustc` la tue et le dit.
++//!
++//! Dans la macro, le protocole prend l'entrée et la sortie standard pour
++//! lui seul (`std::os::silex::io::take_stdio`) : ce que la macro écrit
++//! sur sa sortie standard (`println!`) va sur sa sortie d'erreur, et son
++//! entrée est vide. Sa sortie d'erreur est recopiée sur celle de `rustc`,
++//! et citée quand elle échoue.
 +
 +use std::io::{self, Read, Write};
 +use std::path::{Path, PathBuf};
-+use std::process::{Child, Command, Stdio};
++use std::process::{ChildStdin, ChildStdout, Command, Stdio};
++use std::sync::{Arc, Mutex, mpsc};
++use std::time::Duration;
 +
 +use super::client::{Client, ProcMacro};
 +use super::rpc::Encode;
@@ -102,6 +115,13 @@ index 0000000..dc4341a
 +
 +/// Plus grande trame acceptée : 1 Gio.
 +const MAX_FRAME: u64 = 1 << 30;
++
++/// Échéance d'une macro par défaut.
++const DEFAULT_DEADLINE: Duration = Duration::from_secs(600);
++
++/// La variable d'environnement de `rustc` qui change l'échéance (en
++/// secondes).
++const DEADLINE_VAR: &str = "SILEX_PROC_MACRO_DEADLINE";
 +
 +/// Une macro d'un exécutable de macros : `rustc` la déroule en lançant
 +/// `program --expand index`.
@@ -118,6 +138,8 @@ index 0000000..dc4341a
 +    w.flush()
 +}
 +
++/// Lit une trame ; une longueur au-delà de [`MAX_FRAME`] est refusée avant
++/// de lire la charge, une trame tronquée rend `UnexpectedEof`.
 +fn read_frame(r: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
 +    let mut head = [0u8; 9];
 +    r.read_exact(&mut head)?;
@@ -133,6 +155,32 @@ index 0000000..dc4341a
 +        return Err(io::ErrorKind::UnexpectedEof.into());
 +    }
 +    Ok((head[0], payload))
++}
++
++/// Côté `rustc` : envoie l'entrée (`I`), sert les requêtes de la macro
++/// (`D` → `R`) jusqu'à sa sortie (`O`).
++fn converse(
++    to: &mut impl Write,
++    from: &mut impl Read,
++    first: &[u8],
++    dispatch: &mut dyn FnMut(Vec<u8>) -> Vec<u8>,
++) -> io::Result<Vec<u8>> {
++    write_frame(to, b'I', first)?;
++    loop {
++        match read_frame(from)? {
++            (b'D', request) => {
++                let reply = dispatch(request);
++                write_frame(to, b'R', &reply)?;
++            }
++            (b'O', output) => return Ok(output),
++            (tag, _) => {
++                return Err(io::Error::new(
++                    io::ErrorKind::InvalidData,
++                    format!("unexpected frame {tag:#x}"),
++                ));
++            }
++        }
++    }
 +}
 +
 +/// La sortie du pont qui rapporte `message` comme une panique de la macro.
@@ -158,10 +206,94 @@ index 0000000..dc4341a
 +    format!("; it said: {}", &said[start..])
 +}
 +
-+/// Attend la fin de l'enfant sans le laisser derrière soi.
-+fn reap(mut child: Child) {
-+    let _ = child.kill();
-+    let _ = child.wait();
++/// L'échéance : `SILEX_PROC_MACRO_DEADLINE` secondes, sinon
++/// [`DEFAULT_DEADLINE`].
++fn deadline() -> Duration {
++    std::env::var(DEADLINE_VAR)
++        .ok()
++        .and_then(|s| s.trim().parse::<u64>().ok())
++        .filter(|&s| s > 0)
++        .map_or(DEFAULT_DEADLINE, Duration::from_secs)
++}
++
++/// Lance `program args`, sans rien de ce processus, ses trois flux reliés
++/// à des tuyaux ; `talk` lui parle par son entrée et sa sortie. Sa sortie
++/// d'erreur est lue à part, recopiée sur celle de `rustc` si tout va bien,
++/// citée sinon. Une macro qui dépasse l'échéance est tuée ; une macro qui
++/// parle hors protocole aussi.
++fn run<T>(
++    program: &Path,
++    args: &[&str],
++    talk: impl FnOnce(&mut ChildStdin, &mut ChildStdout) -> io::Result<T>,
++) -> Result<T, String> {
++    use std::os::silex::process::CommandExt;
++
++    let name = program.display();
++    let mut child = Command::new(program)
++        .args(args)
++        .stdin(Stdio::piped())
++        .stdout(Stdio::piped())
++        .stderr(Stdio::piped())
++        .sandbox()
++        .spawn()
++        .map_err(|e| format!("cannot run proc macro `{name}`: {e}"))?;
++    let (Some(mut to), Some(mut from), Some(mut errors)) =
++        (child.stdin.take(), child.stdout.take(), child.stderr.take())
++    else {
++        let _ = child.kill();
++        let _ = child.wait();
++        return Err(format!("proc macro `{name}`: no pipes"));
++    };
++    // La sortie d'erreur, lue à part : elle ne doit pas bloquer la macro.
++    let errors = std::thread::spawn(move || {
++        let mut said = Vec::new();
++        let _ = errors.read_to_end(&mut said);
++        said
++    });
++    // L'échéance : un fil qui tue la macro si rien ne l'a prévenu avant.
++    let limit = deadline();
++    let child = Arc::new(Mutex::new(child));
++    let (done, finished) = mpsc::channel::<()>();
++    let watched = Arc::clone(&child);
++    let watchdog = std::thread::spawn(move || match finished.recv_timeout(limit) {
++        Err(mpsc::RecvTimeoutError::Timeout) => {
++            if let Ok(mut c) = watched.lock() {
++                let _ = c.kill();
++            }
++            true
++        }
++        _ => false,
++    });
++    let result = talk(&mut to, &mut from);
++    drop(to);
++    drop(from);
++    let _ = done.send(());
++    let timed_out = watchdog.join().unwrap_or(false);
++    let status = match child.lock() {
++        Ok(mut c) => {
++            // Une macro qui s'est tue a fini : son code dit pourquoi. Sinon
++            // (réponse hors protocole), elle est arrêtée.
++            if matches!(&result, Err(e) if e.kind() != io::ErrorKind::UnexpectedEof) {
++                let _ = c.kill();
++            }
++            c.wait().map_or_else(|e| e.to_string(), |s| s.to_string())
++        }
++        Err(_) => "unknown".into(),
++    };
++    let said = errors.join().unwrap_or_default();
++    let said = String::from_utf8_lossy(&said);
++    match result {
++        Ok(value) => {
++            let _ = io::stderr().write_all(said.as_bytes());
++            Ok(value)
++        }
++        Err(_) if timed_out => Err(format!(
++            "proc macro `{name}` did not finish within {} s: killed ({status}){}",
++            limit.as_secs(),
++            tail(&said)
++        )),
++        Err(e) => Err(format!("proc macro `{name}` failed: {e} ({status}){}", tail(&said))),
++    }
 +}
 +
 +impl Remote {
@@ -171,73 +303,17 @@ index 0000000..dc4341a
 +        input: Buffer,
 +        force_show_panics: bool,
 +    ) -> Result<Buffer, String> {
-+        let program = self.program.display();
-+        let mut child = Command::new(&self.program)
-+            .arg("--expand")
-+            .arg(self.index.to_string())
-+            .stdin(Stdio::piped())
-+            .stdout(Stdio::piped())
-+            .stderr(Stdio::piped())
-+            .spawn()
-+            .map_err(|e| format!("cannot run proc macro `{program}`: {e}"))?;
-+        let (Some(mut to), Some(mut from), Some(mut errors)) =
-+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-+        else {
-+            reap(child);
-+            return Err(format!("proc macro `{program}`: no pipes"));
-+        };
-+        // La sortie d'erreur de la macro, lue à part (elle ne doit pas la
-+        // bloquer) : recopiée sur celle de `rustc`, et citée si la macro
-+        // échoue.
-+        let errors = std::thread::spawn(move || {
-+            let mut said = Vec::new();
-+            let _ = errors.read_to_end(&mut said);
-+            said
-+        });
-+        let result = (|| {
-+            let mut first = Vec::with_capacity(input.len() + 1);
-+            first.push(force_show_panics as u8);
-+            first.extend_from_slice(&input);
-+            drop(input);
-+            write_frame(&mut to, b'I', &first)?;
-+            loop {
-+                match read_frame(&mut from)? {
-+                    (b'D', request) => {
-+                        let reply = dispatcher.dispatch(Buffer::from(request));
-+                        write_frame(&mut to, b'R', &reply)?;
-+                    }
-+                    (b'O', output) => return Ok(Buffer::from(output)),
-+                    (tag, _) => {
-+                        return Err(io::Error::new(
-+                            io::ErrorKind::InvalidData,
-+                            format!("unexpected frame {tag:#x}"),
-+                        ));
-+                    }
-+                }
-+            }
-+        })();
-+        drop(to);
-+        // Une macro qui s'est tue a fini : son code dit pourquoi. Sinon
-+        // (réponse hors protocole), elle est arrêtée.
-+        let status = match &result {
-+            Err(e) if e.kind() != io::ErrorKind::UnexpectedEof => {
-+                let _ = child.kill();
-+                child.wait()
-+            }
-+            _ => child.wait(),
-+        };
-+        let said = errors.join().unwrap_or_default();
-+        let said = String::from_utf8_lossy(&said);
-+        match result {
-+            Ok(output) => {
-+                let _ = io::stderr().write_all(said.as_bytes());
-+                Ok(output)
-+            }
-+            Err(e) => {
-+                let status = status.map_or_else(|e| e.to_string(), |s| s.to_string());
-+                Err(format!("proc macro `{program}` failed: {e} ({status}){}", tail(&said)))
-+            }
-+        }
++        let mut first = Vec::with_capacity(input.len() + 1);
++        first.push(force_show_panics as u8);
++        first.extend_from_slice(&input);
++        drop(input);
++        let index = self.index.to_string();
++        let output = run(&self.program, &["--expand", &index], |to, from| {
++            converse(to, from, &first, &mut |request| {
++                dispatcher.dispatch(Buffer::from(request)).to_vec()
++            })
++        })?;
++        Ok(Buffer::from(output))
 +    }
 +}
 +
@@ -352,24 +428,11 @@ index 0000000..dc4341a
 +}
 +
 +/// Côté `rustc` : les macros de l'exécutable `program`, lancé avec
-+/// `--list`. Leur déroulement lance l'exécutable à chaque fois.
++/// `--list` (sans rien de `rustc`, avec l'échéance). Leur déroulement
++/// lance l'exécutable à chaque fois.
 +pub fn load(program: &Path) -> Result<&'static [ProcMacro], String> {
-+    let output = Command::new(program)
-+        .arg("--list")
-+        .stdin(Stdio::null())
-+        .output()
-+        .map_err(|e| format!("cannot run proc macro `{}`: {e}", program.display()))?;
-+    if !output.status.success() {
-+        let said = String::from_utf8_lossy(&output.stderr);
-+        return Err(format!(
-+            "proc macro `{}` --list: {}{}",
-+            program.display(),
-+            output.status,
-+            tail(&said)
-+        ));
-+    }
-+    let (tag, bytes) = read_frame(&mut &output.stdout[..])
-+        .map_err(|e| format!("proc macro `{}` --list: {e}", program.display()))?;
++    let (tag, bytes) = run(program, &["--list"], |_, from| read_frame(from))
++        .map_err(|e| format!("{e} (--list)"))?;
 +    if tag != b'L' {
 +        return Err(format!("proc macro `{}` --list: unexpected frame", program.display()));
 +    }
@@ -391,15 +454,17 @@ index 0000000..dc4341a
 +}
 +
 +fn serve_args(macros: &'static [ProcMacro]) -> Result<(), String> {
++    // Le protocole prend l'entrée et la sortie standard avant que la
++    // macro ne s'en serve.
++    let (mut input, mut out) = std::os::silex::io::take_stdio()
++        .ok_or("standard input and output are not pipes (run by rustc)")?;
 +    let args: Vec<String> = std::env::args().skip(1).collect();
 +    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-+    let mut out = io::stdout().lock();
 +    match args[..] {
 +        ["--list"] => write_frame(&mut out, b'L', &list(macros)).map_err(|e| e.to_string()),
 +        ["--expand", index] => {
 +            let index: usize = index.parse().map_err(|_| "bad macro index")?;
 +            let m = macros.get(index).ok_or("no such macro")?;
-+            let mut input = io::stdin().lock();
 +            let (tag, first) = read_frame(&mut input).map_err(|e| e.to_string())?;
 +            let (&force, bridge_input) = match (tag, first.split_first()) {
 +                (b'I', Some(split)) => split,
@@ -426,9 +491,140 @@ index 0000000..dc4341a
 +                }
 +                ProcMacro::Attr { client, .. } => (client.run)(config),
 +            };
-+            write_frame(&mut io::stdout().lock(), b'O', &output).map_err(|e| e.to_string())
++            write_frame(&mut out, b'O', &output).map_err(|e| e.to_string())
 +        }
 +        _ => Err("usage: --list | --expand <index>".into()),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    //! Le protocole éprouvé : trames tronquées, trop longues, inattendues,
++    //! macro partie ; liste tronquée ou fausse. Chaque cas rend une erreur
++    //! (que `rustc` rapporte comme une panique de la macro), jamais une
++    //! panique.
++
++    use super::*;
++
++    fn frame(tag: u8, payload: &[u8]) -> Vec<u8> {
++        let mut v = Vec::new();
++        write_frame(&mut v, tag, payload).unwrap();
++        v
++    }
++
++    fn talk(from: &[u8]) -> (io::Result<Vec<u8>>, Vec<u8>, Vec<Vec<u8>>) {
++        let mut to = Vec::new();
++        let mut requests = Vec::new();
++        let r = converse(&mut to, &mut &from[..], b"entree", &mut |req| {
++            requests.push(req.clone());
++            b"reponse".to_vec()
++        });
++        (r, to, requests)
++    }
++
++    #[test]
++    fn conversation() {
++        let mut from = frame(b'D', b"requete");
++        from.extend(frame(b'O', b"sortie"));
++        let (r, to, requests) = talk(&from);
++        assert_eq!(r.unwrap(), b"sortie");
++        assert_eq!(requests, [b"requete".to_vec()]);
++        let mut expected = frame(b'I', b"entree");
++        expected.extend(frame(b'R', b"reponse"));
++        assert_eq!(to, expected);
++    }
++
++    #[test]
++    fn trames_tronquees() {
++        // Macro partie sans rien dire, en-tête coupé, charge coupée.
++        for from in [Vec::new(), vec![b'O', 3, 0], {
++            let mut f = frame(b'O', b"0123456789");
++            f.truncate(12);
++            f
++        }] {
++            let (r, ..) = talk(&from);
++            assert_eq!(r.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
++        }
++        // Coupée après une requête servie.
++        let mut from = frame(b'D', b"x");
++        from.extend([b'O', 9]);
++        let (r, _, requests) = talk(&from);
++        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
++        assert_eq!(requests.len(), 1);
++    }
++
++    #[test]
++    fn trame_trop_longue_refusee_sans_lire() {
++        let mut from = vec![b'O'];
++        from.extend((MAX_FRAME + 1).to_le_bytes());
++        let (r, ..) = talk(&from);
++        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::InvalidData);
++        let mut from = vec![b'D'];
++        from.extend(u64::MAX.to_le_bytes());
++        assert_eq!(talk(&from).0.unwrap_err().kind(), io::ErrorKind::InvalidData);
++    }
++
++    #[test]
++    fn trames_inattendues() {
++        for tag in [b'R', b'I', b'L', 0, 0xff] {
++            let (r, ..) = talk(&frame(tag, b"x"));
++            assert_eq!(r.unwrap_err().kind(), io::ErrorKind::InvalidData, "étiquette {tag}");
++        }
++    }
++
++    #[test]
++    fn rapport_de_panique() {
++        // Une erreur devient la sortie du pont « la macro a paniqué ».
++        let out = panic_output("proc macro failed".into());
++        assert!(!out.is_empty());
++    }
++
++    fn sample() -> [ProcMacro; 3] {
++        fn id(ts: crate::TokenStream) -> crate::TokenStream {
++            ts
++        }
++        fn id2(_: crate::TokenStream, ts: crate::TokenStream) -> crate::TokenStream {
++            ts
++        }
++        [
++            ProcMacro::custom_derive("Bonjour", &["salut", "adieu"], id),
++            ProcMacro::attr("attribut", id2),
++            ProcMacro::bang("fonction", id),
++        ]
++    }
++
++    #[test]
++    fn liste() {
++        let bytes = list(&sample());
++        let parsed = parse(Path::new("/m"), &bytes).unwrap();
++        assert_eq!(parsed.len(), 3);
++        match parsed[0] {
++            ProcMacro::CustomDerive { trait_name, attributes, .. } => {
++                assert_eq!((trait_name, attributes), ("Bonjour", &["salut", "adieu"][..]));
++            }
++            _ => panic!("dérivation attendue"),
++        }
++        assert!(matches!(parsed[1], ProcMacro::Attr { name: "attribut", .. }));
++        assert!(matches!(parsed[2], ProcMacro::Bang { name: "fonction", .. }));
++    }
++
++    #[test]
++    fn listes_fausses() {
++        let bytes = list(&sample());
++        for n in 0..bytes.len() {
++            assert!(parse(Path::new("/m"), &bytes[..n]).is_err(), "tronquée à {n}");
++        }
++        let mut trailing = bytes.clone();
++        trailing.push(0);
++        assert!(parse(Path::new("/m"), &trailing).is_err());
++        let mut kind = bytes.clone();
++        kind[4] = 7;
++        assert!(parse(Path::new("/m"), &kind).is_err());
++        // Un compte démesuré sans données : refusé sans réserver la place.
++        assert!(parse(Path::new("/m"), &u32::MAX.to_le_bytes()).is_err());
++        let mut name = list(&sample());
++        name[9] = 0xff;
++        assert!(parse(Path::new("/m"), &name).is_err());
 +    }
 +}
 diff --git a/proc_macro/src/bridge/server.rs b/proc_macro/src/bridge/server.rs
@@ -497,3 +693,17 @@ index 1151798..483b31d 100644
 +            .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default())
      }
  }
+diff --git a/proc_macro/src/lib.rs b/proc_macro/src/lib.rs
+index a01bf38..1dcf5f6 100644
+--- a/proc_macro/src/lib.rs
++++ b/proc_macro/src/lib.rs
+@@ -28,6 +28,9 @@
+ #![feature(rustc_attrs)]
+ #![feature(extend_one)]
+ #![feature(mem_conjure_zst)]
++// Silex : le pont d'une macro lancée à part prend l'entrée et la sortie
++// standard (`bridge::remote`).
++#![cfg_attr(target_os = "silex", feature(silex_take_stdio))]
+ #![recursion_limit = "256"]
+ #![allow(internal_features)]
+ #![deny(ffi_unwind_calls)]

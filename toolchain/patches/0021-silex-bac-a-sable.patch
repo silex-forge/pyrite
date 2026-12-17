@@ -1,0 +1,129 @@
+diff --git a/std/src/os/silex.rs b/std/src/os/silex.rs
+index 95a929c..d36c56f 100644
+--- a/std/src/os/silex.rs
++++ b/std/src/os/silex.rs
+@@ -34,6 +34,38 @@ pub mod io {
+             crate::sys::AsInner::as_inner(self).handle()
+         }
+     }
++
++    /// Prend pour soi l'entrée et la sortie standard quand le lanceur les
++    /// a reliées à des tuyaux, pour un protocole que rien d'autre ne doit
++    /// troubler (le pont d'une macro procédurale et `rustc`) : rend de
++    /// quoi lire l'une et écrire l'autre. Dès lors `print!` et
++    /// `io::stdout()` écrivent sur la sortie d'erreur, et l'entrée standard
++    /// est vide. `None` si l'un des deux flux n'est pas un tuyau, ou au
++    /// second appel.
++    #[unstable(feature = "silex_take_stdio", issue = "none")]
++    pub fn take_stdio() -> Option<(impl crate::io::Read + Send, impl crate::io::Write + Send)> {
++        let (input, output) = silex_rt_std::sys::take_stdio()?;
++        Some((TakenIn(input), TakenOut(output)))
++    }
++
++    struct TakenIn(&'static silex_rt_std::sys::PipeEnd);
++    struct TakenOut(&'static silex_rt_std::sys::PipeEnd);
++
++    impl crate::io::Read for TakenIn {
++        fn read(&mut self, buf: &mut [u8]) -> crate::io::Result<usize> {
++            Ok(self.0.read(buf))
++        }
++    }
++
++    impl crate::io::Write for TakenOut {
++        fn write(&mut self, buf: &[u8]) -> crate::io::Result<usize> {
++            self.0.write(buf).map_err(|_| crate::io::ErrorKind::BrokenPipe.into())
++        }
++
++        fn flush(&mut self) -> crate::io::Result<()> {
++            Ok(())
++        }
++    }
+ }
+ 
+ #[stable(feature = "silex_ext", since = "1.96.0")]
+@@ -90,6 +122,14 @@ pub mod process {
+         /// peut transmettre.
+         #[stable(feature = "silex_ext", since = "1.96.0")]
+         fn mount(&mut self, prefix: &str, handle: RawHandle, rights: u64) -> &mut Self;
++
++        /// L'enfant ne reçoit rien de ce processus : ni journal, ni service
++        /// de fichiers, ni espace de noms ; seulement les tuyaux de ses
++        /// flux et ce que donnent [`grant`](Self::grant) et
++        /// [`mount`](Self::mount). Sans service de fichiers, tout chemin y
++        /// rend `Unsupported`, qu'il existe ou non ailleurs.
++        #[stable(feature = "silex_ext", since = "1.96.0")]
++        fn sandbox(&mut self) -> &mut Self;
+     }
+ 
+     #[stable(feature = "silex_ext", since = "1.96.0")]
+@@ -116,6 +156,11 @@ pub mod process {
+             });
+             self
+         }
++
++        fn sandbox(&mut self) -> &mut Self {
++            self.as_inner_mut().sandbox();
++            self
++        }
+     }
+ 
+     /// Ce que `ExitStatus` a de plus sur Silex.
+diff --git a/std/src/sys/process/silex.rs b/std/src/sys/process/silex.rs
+index 9bc009e..efe80b4 100644
+--- a/std/src/sys/process/silex.rs
++++ b/std/src/sys/process/silex.rs
+@@ -25,6 +25,9 @@
+ //!   (deux écrivains ne partagent jamais un anneau). Son entrée est vide.
+ //!   `Stdio::null()` : sa sortie ne va nulle part. Un fichier ou le tuyau
+ //!   d'un autre enfant comme flux : `Unsupported`.
++//! - `CommandExt::sandbox` : l'enfant ne reçoit rien de ce processus,
++//!   ni `log`, ni `fs`, ni espace de noms ; seulement les tuyaux de ses
++//!   flux et ce que donnent `grant` et `mount`.
+ //! - La fin : code de sortie, faute (vecteur et adresse, par
+ //!   `std::os::silex::process::ExitStatusExt`) ou mise à mort.
+ 
+@@ -93,6 +96,8 @@ pub struct Command {
+     mounts: Vec<ExtraGrant>,
+     /// `None` : [`default_quota`] au lancement.
+     quota: Option<u64>,
++    /// `CommandExt::sandbox` : rien d'hérité.
++    sandbox: bool,
+ }
+ 
+ #[derive(Debug)]
+@@ -205,6 +210,7 @@ impl Command {
+             grants: Vec::new(),
+             mounts: Vec::new(),
+             quota: None,
++            sandbox: false,
+         }
+     }
+ 
+@@ -245,6 +251,10 @@ impl Command {
+         self.quota = Some(bytes);
+     }
+ 
++    pub fn sandbox(&mut self) {
++        self.sandbox = true;
++    }
++
+     pub fn get_program(&self) -> &OsStr {
+         &self.program
+     }
+@@ -305,7 +315,7 @@ impl Command {
+ 
+         let mut names: Vec<(String, u64, u64)> = Vec::new();
+         for (name, handle, rights) in silex_rt_std::sys::inherited() {
+-            if handle != 0 {
++            if handle != 0 && !self.sandbox {
+                 names.push((name.into(), handle, rights));
+             }
+         }
+@@ -328,6 +338,7 @@ impl Command {
+         // les entrées de `CommandExt::mount`, qui remplacent un même
+         // préfixe.
+         let mut mounts: Vec<(String, u64, u64)> = silex_rt_std::sys::inherited_mounts()
++            .filter(|_| !self.sandbox)
+             .map(|(prefix, handle, rights)| (prefix.as_str().into(), handle, rights))
+             .filter(|(prefix, ..)| !self.mounts.iter().any(|m| m.name == *prefix))
+             .collect();

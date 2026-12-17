@@ -19,11 +19,24 @@
 //! - `rustc: exit 0` (deux fois de plus) : une macro procédurale maison
 //!   (`#[proc_macro_derive(Bonjour, attributes(salut))]`, édition 2021)
 //!   compilée en `/libbonjour_derive.so` (sous Silex, un exécutable que
-//!   `rustc` lance pour dérouler ses macros), puis `/derive.rs` (édition
-//!   2024) qui la dérive ; `run: /derive said "bonjour de Silex, champ
-//!   salut", exit 0` ; `macro panic: reported by rustc, exit 1` : une
-//!   macro de la même crate qui panique est rapportée par `rustc`, qui
-//!   finit avec 1 sans mourir ;
+//!   `rustc` lance pour dérouler ses macros, sans rien de `rustc` : ni
+//!   fichiers, ni journal, ni espace de noms), puis `/derive.rs` (édition
+//!   2024) qui la dérive et emploie deux autres macros de la crate ;
+//!   `run: /derive said "bonjour de Silex, champ salut"`, puis `run:
+//!   /derive said "fichiers: source Unsupported, absent Unsupported,
+//!   chaine Unsupported"` (la macro n'a lu aucun fichier, pas même la
+//!   source que `rustc` compile) et `run: /derive said "bavarde: 0
+//!   octets lus"` (une macro qui écrit 300 lignes sur sa sortie standard
+//!   et lit son entrée : le pont n'en souffre pas) ; `macro panic: reported
+//!   by rustc, exit 1` et `macro loop: killed at the deadline, reported by
+//!   rustc` : une crate dont une macro panique et une autre boucle sans
+//!   fin (échéance de 30 s, `SILEX_PROC_MACRO_DEADLINE`), rapportées par
+//!   `rustc`, qui finit avec 1 sans mourir ;
+//! - `rustc: exit 0` : `/asm.rs`, une crate avec `asm!` (opérandes
+//!   `in`, `inout`, étiquettes numérotées, `lock`) et `global_asm!`
+//!   (sections, `.p2align`, données, opérandes `const` et `sym`),
+//!   assemblés par `/toolchain/bin/silex-as` (que `rustc` lance) ; `run:
+//!   /asm said "asm: 16 10 14 21 42 0x78563412"` ;
 //! - `measure: reading rustc took <n> ms (<b> bytes)` et `measure:
 //!   reading toolchain took <n> ms (<b> bytes, <k> files)` : ce que coûte
 //!   la lecture, par `std::fs`, de `rustc`, de `wild` et de la `std` de la
@@ -79,10 +92,109 @@ pub fn derive_bonjour(input: TokenStream) -> TokenStream {
 pub fn panique(_input: TokenStream) -> TokenStream {
     panic!("la macro panique")
 }
+
+/// Ce que la macro voit des fichiers : rien, pas même la source que
+/// `rustc` compile.
+#[proc_macro]
+pub fn fichiers(_input: TokenStream) -> TokenStream {
+    let essai = |chemin: &str| match std::fs::read(chemin) {
+        Ok(_) => "lu".to_string(),
+        Err(e) => format!("{:?}", e.kind()),
+    };
+    let dit = format!(
+        "fichiers: source {}, absent {}, chaine {}",
+        essai("/derive.rs"),
+        essai("/absent"),
+        essai("/toolchain/bin/rustc")
+    );
+    format!("{dit:?}").parse().unwrap()
+}
+
+/// Une macro qui écrit sur sa sortie standard et lit son entrée.
+#[proc_macro]
+pub fn bavarde(_input: TokenStream) -> TokenStream {
+    for i in 0..300 {
+        println!("la macro bavarde, ligne {i}");
+    }
+    let mut lu = String::new();
+    let n = std::io::stdin().read_line(&mut lu).unwrap_or(0);
+    format!("\"bavarde: {n} octets lus\"").parse().unwrap()
+}
+
+/// Une macro qui ne finit pas.
+#[proc_macro]
+pub fn boucle(_input: TokenStream) -> TokenStream {
+    let mut n: u64 = 0;
+    loop {
+        n = std::hint::black_box(n.wrapping_add(1));
+    }
+}
 "#;
 
-/// Une crate dont la macro panique : `rustc` doit le dire, pas mourir.
-const PANIC_USER: &str = "bonjour_derive::panique!();\nfn main() {}\n";
+/// Une crate dont une macro panique et une autre boucle : `rustc` doit le
+/// dire, pas mourir.
+const PANIC_USER: &str = "bonjour_derive::panique!();\nbonjour_derive::boucle!();\nfn main() {}\n";
+
+/// L'échéance des macros pour la crate qui boucle, en secondes.
+const LOOP_DEADLINE: &str = "30";
+
+/// Une crate avec `asm!` et `global_asm!`, assemblés par `silex-as`.
+const ASM_SOURCE: &str = r#"use std::arch::{asm, global_asm};
+
+global_asm!(
+    ".pushsection .text.silex_somme,\"ax\",@progbits",
+    ".globl silex_somme",
+    ".p2align 4",
+    "silex_somme:",
+    "    lea rax, [rdi + rsi*2]",
+    "    ret",
+    ".popsection",
+    ".pushsection .rodata.silex_table,\"a\",@progbits",
+    ".p2align 3",
+    ".globl silex_table",
+    "silex_table:",
+    "    .quad {fois} * 3",
+    ".popsection",
+    fois = const 7,
+);
+
+#[unsafe(no_mangle)]
+extern "C" fn silex_double(x: u64) -> u64 {
+    x * 2
+}
+
+global_asm!(
+    ".pushsection .text.silex_appel,\"ax\",@progbits",
+    ".globl silex_appel",
+    "silex_appel:",
+    "    jmp {f}",
+    ".popsection",
+    f = sym silex_double,
+);
+
+unsafe extern "C" {
+    fn silex_somme(a: u64, b: u64) -> u64;
+    fn silex_appel(x: u64) -> u64;
+    static silex_table: u64;
+}
+
+fn main() {
+    let mut x: u64 = 5;
+    unsafe { asm!("add {0}, {1}", "shl {0}, 1", inout(reg) x, in(reg) 3u64) };
+    let mut count: u64 = 0;
+    unsafe { asm!("2:", "inc {c}", "cmp {c}, 10", "jb 2b", c = inout(reg) count) };
+    let mut cell: u64 = 0;
+    let mut add: u64 = 7;
+    unsafe { asm!("lock xadd qword ptr [{p}], {v}", p = in(reg) &mut cell, v = inout(reg) add) };
+    let mut swapped: u32 = 0x1234_5678;
+    unsafe { asm!("bswap {0:e}", inout(reg) swapped) };
+    let s = unsafe { silex_somme(4, 5) };
+    let t = unsafe { silex_table };
+    let d = unsafe { silex_appel(21) };
+    assert_eq!((add, cell), (0, 7));
+    println!("asm: {x} {count} {s} {t} {d} {swapped:#x}");
+}
+"#;
 
 /// La crate qui dérive `Bonjour`.
 const DERIVE_USER: &str = r#"use bonjour_derive::Bonjour;
@@ -96,6 +208,8 @@ struct Silex {
 
 fn main() {
     println!("{}", Silex::bonjour());
+    println!("{}", bonjour_derive::fichiers!());
+    println!("{}", bonjour_derive::bavarde!());
 }
 "#;
 
@@ -150,12 +264,23 @@ fn rustc(args: &[&str], quotas: Quotas) -> Result<(), String> {
 
 /// Lance `/toolchain/bin/rustc` avec `args` et rend sa sortie.
 fn rustc_output(args: &[&str], quotas: Quotas) -> Result<std::process::Output, String> {
+    rustc_output_env(args, quotas, &[])
+}
+
+/// Lance `/toolchain/bin/rustc` avec `args` et les variables `env`, et
+/// rend sa sortie.
+fn rustc_output_env(
+    args: &[&str],
+    quotas: Quotas,
+    env: &[(&str, &str)],
+) -> Result<std::process::Output, String> {
     step(
         "rustc",
         Command::new(RUSTC)
             .args(["-C", &format!("linker={LINKER}")])
             .args(args)
             .env("SILEX_CHILD_QUOTA", quotas.linker.to_string())
+            .envs(env.iter().copied())
             .quota(quotas.rustc)
             .output(),
     )
@@ -177,17 +302,20 @@ fn check_executable(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Lance `path` et exige qu'il écrive `expected` (une ligne) et finisse
+/// Lance `path` et exige qu'il écrive les lignes `expected` et finisse
 /// avec 0.
-fn run_program(path: &str, expected: &str) -> Result<(), String> {
+fn run_program(path: &str, expected: &[&str]) -> Result<(), String> {
     let ran = step("run", Command::new(path).output())?;
     let said = String::from_utf8_lossy(&ran.stdout);
     for line in String::from_utf8_lossy(&ran.stderr).lines() {
         println!("{path}: {line}");
     }
     match ran.status.code() {
-        Some(0) if said.strip_suffix('\n') == Some(expected) => {
-            println!("run: {path} said \"{expected}\", exit 0");
+        Some(0) if said.lines().eq(expected.iter().copied()) => {
+            for line in expected {
+                println!("run: {path} said \"{line}\"");
+            }
+            println!("run: {path} exit 0");
             Ok(())
         }
         other => Err(format!(
@@ -243,7 +371,7 @@ fn run() -> Result<(), String> {
     )?;
     println!("measure: rustc ran in {} ms", start.elapsed().as_millis());
     check_executable("/bonjour")?;
-    run_program("/bonjour", "bonjour")?;
+    run_program("/bonjour", &["bonjour"])?;
 
     // Une macro procédurale (édition 2021) compilée sous Silex, puis une
     // crate (édition 2024) qui la dérive.
@@ -292,10 +420,18 @@ fn run() -> Result<(), String> {
         "measure: derive user compiled in {} ms",
         start.elapsed().as_millis()
     );
-    run_program("/derive", "bonjour de Silex, champ salut")?;
+    run_program(
+        "/derive",
+        &[
+            "bonjour de Silex, champ salut",
+            "fichiers: source Unsupported, absent Unsupported, chaine Unsupported",
+            "bavarde: 0 octets lus",
+        ],
+    )?;
 
     step("write panicking user", fs::write("/panique.rs", PANIC_USER))?;
-    let output = rustc_output(
+    let start = std::time::Instant::now();
+    let output = rustc_output_env(
         &[
             "--edition",
             "2024",
@@ -304,18 +440,36 @@ fn run() -> Result<(), String> {
             "/panique.rs",
         ],
         quotas,
+        &[("SILEX_PROC_MACRO_DEADLINE", LOOP_DEADLINE)],
     )?;
     let said = String::from_utf8_lossy(&output.stderr);
+    let killed = format!("did not finish within {LOOP_DEADLINE} s: killed");
     if output.status.code() != Some(1)
         || !said.contains("proc macro panicked")
         || !said.contains("la macro panique")
+        || !said.contains(&killed)
     {
         for line in said.lines() {
             println!("rustc: {line}");
         }
-        return Err(format!("panicking macro: {:?}", output.status));
+        return Err(format!("panicking and looping macros: {:?}", output.status));
     }
     println!("macro panic: reported by rustc, exit 1");
+    println!("macro loop: killed at the deadline, reported by rustc");
+    println!(
+        "measure: panicking and looping macros took {} ms",
+        start.elapsed().as_millis()
+    );
+
+    // `asm!` et `global_asm!` : `rustc` lance `silex-as`.
+    step("write asm", fs::write("/asm.rs", ASM_SOURCE))?;
+    let start = std::time::Instant::now();
+    rustc(&["--edition", "2024", "-o", "/asm", "/asm.rs"], quotas)?;
+    println!(
+        "measure: asm crate compiled in {} ms",
+        start.elapsed().as_millis()
+    );
+    run_program("/asm", &["asm: 16 10 14 21 42 0x78563412"])?;
 
     measure_reading()
 }

@@ -123,7 +123,7 @@ Le bureau (étape 6) se développe ensuite sur Silex même.
 | Serveur de tâches (*jobserver*) entre `sbuild` et `rustc` | **décision : pas de serveur de tâches partagé** ; `sbuild -j N` borne les processus, chaque `rustc` garde le front-end à un fil (réglage par défaut de la stable, aucune option `-Z` : règle « stable seulement » amendée, étape 4, 9) et reçoit `-C codegen-units` selon N ; la crate `jobserver` compile déjà sa variante générique (`wasm.rs`) pour tout OS ni Unix ni Windows : aucun correctif si elle suffit | décidé ; correctif de `jobserver` ouvert : Q12 |
 | Verrous de fichiers | `File::lock` rend `Unsupported` (étape 4) ; `sbuild` n'en dépend pas : **une seule construction à la fois par `/target`**, par création exclusive d'un fichier de verrou (exigence amont A5) et refus du shell | décidé |
 | Outil de construction | **décision : `sbuild`**, pilote de construction maison qui lit `Cargo.toml` et `Cargo.lock` (espaces de travail, dépendances par chemin et vendues, fonctionnalités, profils, `build.rs`, `--target`) et lance `rustc` comme `cargo` le ferait. `cargo` n'est pas porté : il dépend sans option de `curl`, `libgit2` et `gix`, et Motor OS, qui a pourtant porté LLVM et une `libc`, ne l'a pas porté non plus. Raccourci du jalon 5.4 : plan de construction résolu par `cargo metadata` sur l'hôte | décidé |
-| Assembleur en ligne (`asm!`, `global_asm!`) du noyau et du chargeur | Cranelift confie le texte assembleur à un assembleur externe ; **décision : `silex-as`**, assembleur maison, réduit au sous-ensemble x86-64 que le projet écrit (refus explicite du reste), sur l'encodeur de la crate `iced-x86` (licence à vérifier avant 5.1) | décidé ; sous-ensemble au jalon 5.3 |
+| Assembleur en ligne (`asm!`, `global_asm!`) du noyau et du chargeur | Cranelift confie le texte assembleur à un assembleur externe ; **décision : `silex-as`**, assembleur maison, réduit au sous-ensemble x86-64 que le projet écrit (refus explicite du reste), sur l'encodeur de la crate `iced-x86` (MIT) | fait en 0.13.0 (11.6) |
 | Script d'édition de liens du noyau (`linker.ld`, `--orphan-handling=error`) | `wild` : prise en charge des scripts à vérifier ; repli : `xtask` place les sections du noyau par une description en Rust et `wild` reçoit des options simples | à vérifier |
 | Chargeur UEFI (PE/COFF) | `wild` produit de l'ELF ; **décision : `silex-pe`**, conversion ELF → PE32+ par `xtask` (sans dépendance), utilisée **aussi sur l'hôte** pour que les deux chemins soient identiques ; la cible du chargeur (`x86_64-unknown-uefi` produit du COFF que `wild` ne lit pas) reste à choisir | ouvert : Q6 |
 | Horodatages des fichiers (`sbuild` reconstruit selon les dates) | silexfs garde création et modification en ns (étape 3, 8.3) | — |
@@ -542,11 +542,89 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   Avec et sans KVM : chaque `rustc` prend 36 à 38 s avec KVM, 218 à
   234 s sans (la lecture de la chaîne d'abord, 11.3). Rouge vu d'abord : `dropping unsupported
   crate type proc-macro`.
-- **Pas encore** : la macro sans capacité ni espace de noms, l'échéance
-  (`proc-macro-sandbox`) ; une macro qui écrit sur sa sortie standard
-  casse le pont (à rediriger) ; l'assembleur (`asm!`, `global_asm!`) :
-  Cranelift confie l'assembleur en ligne à un assembleur externe (`as`),
-  absent de Silex ; il faut `silex-as` (plan 5.3, tâches 4 et 6).
+- **Depuis 0.13.0** : la macro sans rien de `rustc`, l'échéance, le
+  canal séparé et l'assembleur (11.6).
+
+### 11.6 Macro sans capacité ; `asm!` et `global_asm!` sous Silex (0.13.0)
+
+- **La macro sans rien de `rustc`** : `rustc` lance l'exécutable d'une
+  macro (`--list` comme `--expand`) avec
+  `std::os::silex::process::CommandExt::sandbox` (correctif de
+  `library/` 0021) : l'enfant ne reçoit ni le journal, ni le service de
+  fichiers, ni l'espace de noms de son parent ; seulement ses trois
+  tuyaux, son environnement et son quota (celui des enfants de `rustc`,
+  `SILEX_CHILD_QUOTA`). Sans service de fichiers, tout chemin rend
+  `Unsupported`, qu'il existe ailleurs ou non : la macro ne distingue
+  pas la source que `rustc` compile d'un fichier absent. Le plan 5.3
+  demandait `NotFound` ; `Unsupported` est ce que `std` rend déjà à un
+  processus sans service (exemple `hello`), et le dire autrement serait
+  mentir sur la cause. Rien de plus n'est accordé : le protocole n'exige
+  aucun fichier, `rustc` lit lui-même les sources et passe les jetons.
+- **L'échéance** : `SILEX_PROC_MACRO_DEADLINE` secondes dans
+  l'environnement de `rustc` (600 par défaut), depuis le lancement de la
+  macro. Un fil de garde attend la fin de la conversation au plus ce
+  temps (`recv_timeout`, `futex_wait` avec échéance), puis tue l'enfant
+  (`Child::kill`) : ses tuyaux se ferment, la conversation s'arrête, et
+  `rustc` rapporte `proc macro … did not finish within N s: killed`
+  comme une panique de la macro. Une macro qui répond hors protocole est
+  aussi tuée.
+- **Le canal du protocole** : l'entrée et la sortie standard de l'enfant
+  portent le pont ; dans la macro, `std::os::silex::io::take_stdio` les
+  prend pour lui seul avant que la macro ne tourne, et `print!` ou
+  `io::stdout()` écrivent dès lors sur la sortie d'erreur ; l'entrée
+  standard est vide. Plutôt qu'un quatrième tuyau, qui aurait demandé
+  un nom de capacité de plus et un cas à part dans le lancement : les
+  tuyaux existent, il suffit que rien d'autre ne s'en serve.
+- **Le protocole éprouvé** : `converse` (côté `rustc`) et le lecteur de
+  la liste sont séparés du lancement et essayés par `x.py test
+  library/proc_macro` pour Silex (`chaine.sh --essais`) : trames
+  tronquées (en-tête, charge, après une requête), trop longues (refusées
+  avant toute lecture de la charge), inattendues (`R`, `I`, `L`, 0,
+  0xff), liste tronquée à chaque octet, octets de trop, genre inconnu,
+  nom pas en UTF-8, compte démesuré sans données. Chaque cas rend une
+  erreur, que `rustc` rapporte comme une panique de la macro.
+- **L'assembleur : `silex-as`, écrit ici** (`toolchain/silex-as`) :
+  analyse de la syntaxe Intel de GNU as (celle que cg_clif écrit pour
+  `asm!` et `global_asm!`), encodage par **`iced-x86`** 1.22 (MIT),
+  objet ELF par **`object`** 0.37 (MIT OR Apache-2.0) ; aucun C. Écarté :
+  Keystone (C++, sur LLVM), LLVM lui-même (cg_clif relance par défaut
+  `rustc` avec `-Zcodegen-backend=llvm` pour assembler ; le `rustc` de
+  Silex n'a pas LLVM et n'en aura pas) ; `iced-x86` n'encode qu'une
+  instruction à la fois et aucune crate Rust trouvée n'assemble le texte
+  de GNU as (macros, sections, relocations). Le
+  correctif du compilateur 0004 fait lancer à cg_clif, sous Silex,
+  `<racine>/bin/silex-as -o <objet>` (`/toolchain/bin/silex-as`), le
+  texte sur l'entrée ; il active aussi les opérandes `sym`
+  (`inline_asm_sym`).
+- **Ce que `silex-as` assemble** : instructions x86-64 qu'`iced-x86`
+  encode, choisies comme GNU as (forme la plus courte, ordre inverse de
+  `xchg` et `test`, registres de segment, immédiat signé puis non
+  signé) ; sauts courts allongés au besoin (relaxation exacte) ;
+  directives de section, de symbole, de données, d'alignement (bourrage
+  de nops identique), `.set`, macros (`.macro`, `.irp`, `.rept`, `.if`) ;
+  relocations `R_X86_64_64`, `32`, `32S`, `PC32`, `PLT32`, `TPOFF32` et
+  les petites. Le reste est refusé par un message avec le numéro de
+  ligne : syntaxe AT&T, `.code16` et `.org` (le trampoline de démarrage
+  des cœurs, `smp.rs`, est le seul cas du noyau), `.cfi_*`, groupes de
+  sections, `@GOTPCREL`.
+- **Preuve sur l'hôte** : le corpus tiré de Basalte (tout
+  `global_asm!` et `asm!` du noyau hors `smp.rs`, entrée, `usercopy`,
+  bibliothèque de l'espace utilisateur) et des cas écrits à la main sont
+  assemblés par `silex-as` et par GNU as 2.47 : sections, symboles et
+  relocations identiques (essais `gnu_as`), sortie déterministe.
+- **Preuve sous Silex** (scénario `rustc-silex`) : la crate qui dérive
+  la macro maison l'emploie aussi pour lire `/derive.rs`, un chemin
+  absent et `/toolchain/bin/rustc` (`Unsupported` les trois fois), et
+  pour écrire 300 lignes sur sa sortie standard puis lire son entrée
+  (`0 octets lus`, le pont intact) ; une crate dont une macro panique et
+  une autre boucle, avec une échéance de 30 s : `rustc` rapporte la
+  panique et `did not finish within 30 s: killed`, finit avec 1, en 64 s
+  avec KVM et 196 s sans ; une crate avec `asm!` (`inout`, étiquettes
+  numérotées, `lock xadd`, `bswap`) et `global_asm!` (sections,
+  `.p2align`, données, opérandes `const` et `sym`), compilée sous Silex
+  en 39 s avec KVM et 194 s sans (comme une crate sans assembleur), écrit
+  `asm: 16 10 14 21 42 0x78563412`. Les sept essais du protocole passent
+  sous Silex.
 
 ## 12. Laissé aux plans
 

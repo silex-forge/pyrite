@@ -15,11 +15,27 @@ que `rustc` lance (`--list`, `--expand <n>`). Scénario `rustc-silex` :
 une dérivation maison avec attribut d'aide, compilée sous Silex
 (édition 2021), dérivée par une crate compilée sous Silex (édition 2024),
 exécutée — preuve `proc-macro` avec une macro maison au lieu de `serde`
-(pas encore de dépôt de crates sous Silex). Restent : tâche 3 (la macro
-sans capacité ni espace de noms, échéance : `proc-macro-sandbox`),
-tâches 4 et 6 (`silex-as` : Cranelift confie `asm!` et `global_asm!` à
-un assembleur externe, `as`, absent de Silex), tâche 5 (`edit`, qui
-attend le terminal).
+(pas encore de dépôt de crates sous Silex).
+
+**État (0.13.0)** : tâches 1, 3, 4 et 6 faites (conception de l'étape 5,
+11.6). Tâche 1 : les essais du protocole (trames tronquées, trop
+longues, inattendues ; liste fausse) tournent sous Silex par `x.py test
+library/proc_macro`. Tâche 3 (`proc-macro-sandbox`, dans le scénario
+`rustc-silex`) : la macro est lancée sans rien de `rustc`, ses lectures
+de `/derive.rs` (la source compilée), d'un chemin absent et de
+`/toolchain` rendent toutes **`Unsupported`** (pas de service de
+fichiers) au lieu du `NotFound` prévu ici : c'est ce que `std` rend à un
+processus sans service, et la macro ne distingue pas un fichier présent
+d'un absent ; une macro qui panique et une qui boucle (échéance de 30 s)
+sont rapportées par `rustc`, qui finit avec 1 ; une macro qui écrit sur
+sa sortie standard ne casse plus le pont. Tâches 4 et 6
+(`asm-on-silex`, dans le scénario `rustc-silex`) : `silex-as` égal à GNU
+as sur le corpus tiré de Basalte, comparé sur l'hôte (GNU as n'existe
+pas sous Silex, et `silex-as` y est le même programme, déterministe) ;
+une crate avec `asm!` et `global_asm!` compilée et lancée sous Silex.
+Le trampoline 16 bits du noyau (`smp.rs` : `.code16`, `.org`) reste
+refusé. Reste : tâche 5 (`edit`, qui attend le terminal) et la preuve
+`proc-macro` avec `serde` (qui attend un dépôt de crates sous Silex).
 
 **Preuves**
 

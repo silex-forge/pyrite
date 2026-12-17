@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.0 — 2026-12-17 · « Macros isolées, assembleur sous Silex »
+
+Jalon 5.3 fini, hors l'éditeur `edit` (qui attend le terminal) : la macro procédurale tourne sans rien de `rustc`, avec une échéance, et `asm!` et `global_asm!` s'assemblent sous Silex.
+
+- **La macro sans rien de `rustc`** : `std::os::silex::process::CommandExt::sandbox` (correctif de `library/` 0021) lance un enfant sans le journal, le service de fichiers ni l'espace de noms de son parent ; `rustc` lance ainsi chaque macro (`--list` et `--expand`). Tout chemin y rend `Unsupported`, même la source que `rustc` compile.
+- **Échéance** : `SILEX_PROC_MACRO_DEADLINE` secondes (600 par défaut) ; un fil de garde tue la macro au-delà, et `rustc` rapporte `did not finish within N s: killed` comme une panique de la macro, puis finit avec 1. Une macro qui parle hors protocole est aussi tuée.
+- **Canal du protocole** : `std::os::silex::io::take_stdio` (correctifs 0021 et `silex-rt-std`) donne au pont l'entrée et la sortie standard de la macro, à lui seul ; `println!` dans une macro va sur sa sortie d'erreur et son entrée est vide : le pont ne casse plus.
+- **Protocole éprouvé** : sept essais de `proc_macro::bridge::remote`, lancés sous Silex par `x.py test library/proc_macro` (`chaine.sh --essais`) : trames tronquées, trop longues (refusées avant lecture), inattendues, liste tronquée à chaque octet ou fausse ; chaque cas rend une erreur, jamais une panique de `rustc`.
+- **`silex-as`** (`toolchain/silex-as`), assembleur écrit en Rust : syntaxe Intel de GNU as (celle de cg_clif), encodage par `iced-x86` (MIT), objet ELF par `object`, aucun C ; directives de section, symbole, données, alignement, `.set`, macros, `.irp`, `.rept`, `.if` ; relaxation des sauts et bourrage identiques à GNU as ; le reste (AT&T, `.code16`, `.cfi_*`, groupes, `@GOTPCREL`) refusé avec le numéro de ligne. Sur l'hôte, le corpus tiré de Basalte (entrée, `usercopy`, noyau hors `smp.rs`, bibliothèque de l'espace utilisateur) et des cas écrits à la main sont identiques à GNU as 2.47 (sections, symboles, relocations), sortie déterministe. Exécutable pour Silex de 1,5 Mo, mis au volume de la chaîne (`/toolchain/bin/silex-as`). Choix écrit dans la conception de l'étape 5 (11.6).
+- **Correctif du compilateur 0004** : sous Silex, cg_clif lance `<racine>/bin/silex-as` au lieu de relancer `rustc` avec LLVM, et prend les opérandes `sym` (`inline_asm_sym`).
+- **Scénario `rustc-silex`** : la dérivation maison et la crate qui la dérive, plus une macro qui lit des fichiers (`Unsupported` partout), une qui écrit 300 lignes sur sa sortie standard et lit son entrée (`0 octets lus`), une qui panique et une qui boucle (tuée à 30 s, les deux rapportées, `rustc` finit avec 1) ; puis une crate avec `asm!` (`inout`, étiquettes numérotées, `lock xadd`, `bswap`) et `global_asm!` (sections, `.p2align`, données, opérandes `const` et `sym`) compilée sous Silex et lancée : `asm: 16 10 14 21 42 0x78563412`. Avec et sans KVM : 36 à 40 s par `rustc` avec KVM, 174 à 194 s sans ; la crate dont les macros paniquent et bouclent, 64 s et 196 s.
+- Portes : format, clippy et essais de `silex-as` sur l'hôte (contre GNU as), construction pour la cible (voie légère et chaîne), conformité de l'exécutable ; délai du scénario `rustc-silex` porté à 45 min sans KVM.
+- NOTICE, conception (étape 5 : 11.5, 11.6), plan 5.3, README à jour.
+
 ## 0.12.0 — 2026-12-17 · « Macros procédurales sous Silex »
 
 Jalon 5.3, première version : une crate qui dérive une macro procédurale maison se compile et s'exécute sous Silex.

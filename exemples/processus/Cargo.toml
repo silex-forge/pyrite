@@ -1,7 +1,7 @@
 [package]
 name = "std-process"
 description = "Parent qui lance std-enfant par std::process::Command : tuyaux, code de sortie, faute, débordement, mise à mort, construit pour x86_64-unknown-silex"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

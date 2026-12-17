@@ -91,11 +91,18 @@ CARGO_TARGET_DIR="$root/target/wild-hote" \
 CARGO_TARGET_DIR="$root/target/wild-hote" \
     cargo test --manifest-path toolchain/wild/Cargo.toml --locked -q
 
+step "assembleur (toolchain/silex-as, hôte : format, clippy, essais contre GNU as)"
+cargo fmt --manifest-path toolchain/silex-as/Cargo.toml --check
+CARGO_TARGET_DIR="$root/target/silex-as-hote" \
+    cargo clippy --manifest-path toolchain/silex-as/Cargo.toml --locked --all-targets -- -D warnings
+CARGO_TARGET_DIR="$root/target/silex-as-hote" \
+    cargo test --manifest-path toolchain/silex-as/Cargo.toml --locked -q
+
 step "cible"
 scripts/cible.sh
 
 step "std et exemples pour la cible"
-for example in exemples/*/ toolchain/wild; do
+for example in exemples/*/ toolchain/wild toolchain/silex-as; do
     scripts/std.sh "$example"
 done
 scripts/conformes.sh
