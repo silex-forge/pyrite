@@ -1,0 +1,25 @@
+[package]
+name = "sbuild"
+description = "Le pilote de construction de Silex : lit l'espace de travail Cargo et son plan résolu, lance rustc comme cargo, reconstruit selon le contenu"
+version = "0.14.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "sbuild"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.9"
+
+# Hors de l'espace de travail de Pyrite : construit pour la cible par
+# scripts/std.sh, essayé sur l'hôte (contre cargo) par scripts/porte.sh.
+[workspace]
+exclude = ["tests/espace"]
+
+[profile.release]
+panic = "abort"
+overflow-checks = true

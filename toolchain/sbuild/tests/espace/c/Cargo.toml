@@ -1,0 +1,17 @@
+[package]
+name = "essai-c"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "cc"
+path = "src/racine.rs"
+
+[features]
+plus = ["essai-b/z"]
+
+[dependencies]
+essai-b = { path = "../b" }
+
+[lints]
+workspace = true

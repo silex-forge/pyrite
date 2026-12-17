@@ -42,7 +42,7 @@ step "cible intégrée"
 scripts/cible.sh
 
 step "exemples construits par la chaîne"
-for example in exemples/*/ toolchain/silex-as; do
+for example in exemples/*/ toolchain/silex-as toolchain/sbuild; do
     scripts/std.sh "$example"
 done
 scripts/conformes.sh

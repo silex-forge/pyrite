@@ -7,6 +7,22 @@ vendues se construit sur Silex ; **une crate `no_std` du noyau**
 (`lib/frame-alloc`, puis `lib/cap`) se construit pour
 `x86_64-unknown-none` sur Silex, octets identiques à l'hôte.
 
+**État (0.14.0)** : tâche 1 faite, sur l'hôte (conception de l'étape 5,
+11.7) : `sbuild` lit le plan de `cargo metadata`, résout lui-même les
+fonctionnalités (celles du plan unifient les dépendances de
+développement : écart à la tâche 1, qui les y prenait), construit le
+graphe des bibliothèques et reconstruit selon le contenu ;
+`sbuild-vs-cargo` sur les 24 bibliothèques `no_std` de Basalte (`dev` et
+`release`) et un espace d'essai ; `sbuild` est construit pour Silex
+(exécutable conforme), pas encore lancé sous Silex. Découpage du reste :
+0.15.0, `kernel-crate-on-silex` (`core` et `alloc` de `x86_64-unknown-none`
+dans `/toolchain`, `sbuild` sous Silex, `.rlib` identiques à celles que
+le même `rustc` fait sur l'hôte, tests de logique sous Silex) ; 0.16.0,
+tâches 2 à 4 (`build.rs` en bac à sable, `-j`, verrou, `vendor/`,
+`sbuild-build`) ; `build-latency` attend le terminal. Ni `frame-alloc`,
+ni `cap`, ni leurs dépendances n'ont d'assembleur : le trampoline 16
+bits de `silex-as` attend le noyau entier (5.6).
+
 **Preuves**
 
 | Scénario | Critère |

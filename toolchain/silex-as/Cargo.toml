@@ -1,7 +1,7 @@
 [package]
 name = "silex-as"
 description = "L'assembleur x86-64 de Silex : syntaxe Intel de GNU as (le texte que Cranelift écrit pour asm! et global_asm!), objet ELF relogeable, en Rust pur"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

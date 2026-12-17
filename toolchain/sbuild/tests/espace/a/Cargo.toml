@@ -1,0 +1,19 @@
+[package]
+name = "essai-a"
+version.workspace = true
+edition = "2024"
+
+[features]
+default = ["avec-c"]
+avec-c = ["dep:essai-c", "bee/x"]
+plus = ["essai-c?/plus"]
+
+[dependencies]
+bee = { package = "essai-b", path = "../b", default-features = false }
+essai-c = { path = "../c", optional = true }
+
+[dev-dependencies]
+bee = { package = "essai-b", path = "../b", features = ["dev"] }
+
+[lints.rust]
+unsafe_code = "forbid"

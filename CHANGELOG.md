@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.0 — 2026-12-17 · « sbuild sur l'hôte »
+
+Jalon 5.4, première version : le pilote de construction qui remplacera `cargo` sous Silex lance `rustc` comme `cargo build -v`.
+
+- **`sbuild`** (`toolchain/sbuild`) : `sbuild plan --target <cible>` écrit le plan (`cargo metadata --all-features --filter-platform`, sur l'hôte) ; `sbuild build` le lit avec les `Cargo.toml` (lints, profils) et `.cargo/config.toml` (`rustflags`), et construit les bibliothèques de l'espace de travail, dépendances d'abord. Options : `--target`, `-p`, `--release`, `--features`, `--no-default-features`, `--plan`, `--target-dir`, `--rustc`, `--dry-run`.
+- **Fonctionnalités résolues par `sbuild`** (résolveur 2 : `dep:`, `x/f`, `x?/f`, implicites) : celles de `cargo metadata` unifient les dépendances de développement (`basalte-slab` y a `sim`, que `cargo build` ne passe pas) ; écart au plan 5.4, écrit.
+- **Reconstruire selon le contenu** : empreinte de la version de `rustc`, des arguments, du contenu des sources du fichier `.d` et des dépendances ; une date changée seule ne refait rien.
+- **`sbuild-vs-cargo`** (essais sur l'hôte, dans la porte) : les 24 bibliothèques `no_std` de Basalte, `dev` et `release`, et un espace d'essai (défauts, optionnelles, faibles, renommage, nom de bibliothèque à part, lints, profils, `rustflags`) : mêmes commandes `rustc` que `cargo build -v`, aux empreintes de nommage près ; construction réelle, seconde passe sans rien à faire, chaîne des dépendants refaite après un changement, unité en échec laissée à refaire. Refusés par un message : `build.rs`, macros procédurales, `vendor/`, `lto`.
+- `sbuild` construit pour Silex (960 Ko, conforme), pas encore lancé sous Silex (0.15.0).
+- Plan 5.4 comparé à l'état réel et découpé (0.15.0 : premier crate du noyau sous Silex ; 0.16.0 : `build.rs`, `-j`, verrou) ; le trampoline 16 bits de `silex-as` n'est pas requis (seul `kernel/src/smp.rs` l'emploie, jalon 5.6).
+- NOTICE, conception (étape 5 : 11.7), plan 5.4, README à jour.
+
 ## 0.13.0 — 2026-12-17 · « Macros isolées, assembleur sous Silex »
 
 Jalon 5.3 fini, hors l'éditeur `edit` (qui attend le terminal) : la macro procédurale tourne sans rien de `rustc`, avec une échéance, et `asm!` et `global_asm!` s'assemblent sous Silex.

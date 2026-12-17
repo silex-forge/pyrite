@@ -626,6 +626,51 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   `asm: 16 10 14 21 42 0x78563412`. Les sept essais du protocole passent
   sous Silex.
 
+### 11.7 `sbuild` sur l'hôte (0.14.0)
+
+- **Ce qu'il lit** : le **plan**, sortie de `cargo metadata
+  --format-version 1 --locked --all-features --filter-platform <cible>`
+  faite sur l'hôte (`sbuild plan`), pour le graphe des paquets et leurs
+  versions (le verrou appliqué) ; les `Cargo.toml` pour ce que le plan ne
+  dit pas (lints, profils de la racine) ; `.cargo/config.toml` pour les
+  `rustflags` de la cible. Les chemins du plan sont rapportés à la
+  racine donnée (sous Silex : `/src`).
+- **Les fonctionnalités, résolues par `sbuild`** : la résolution de
+  `cargo metadata` unifie celles des dépendances de développement
+  (`basalte-slab` y a `sim`, venue des dev-dependencies de `basalte-cap`,
+  que `cargo build` ne passe pas). `sbuild` résout comme le résolveur 2 :
+  dépendances normales seules, `dep:x`, `x/f`, `x?/f`, fonctionnalités
+  implicites des dépendances optionnelles ; `--all-features` sert
+  seulement à ce que le plan contienne toutes les dépendances possibles.
+- **Les commandes** : celles de `cargo build -v`, argument pour argument
+  (profil, lints triés comme cargo — priorité puis nom décroissant —,
+  `--cfg feature`, `--check-cfg`, `-C incremental` des membres,
+  `-L dependency`, `--extern` vers les `.rmeta`, `rustflags` en dernier),
+  aux empreintes de nommage près (`-C metadata`, `-C extra-filename` :
+  un SHA-256 tronqué du paquet, de la cible, du profil, des
+  fonctionnalités et des dépendances) et sans `--error-format=json`.
+  `sbuild build --dry-run` les écrit.
+- **Reconstruire selon le contenu** : l'empreinte d'une unité est faite
+  de la version de `rustc`, de ses arguments, du contenu de chaque source
+  de son fichier `.d` et des empreintes de ses dépendances ; gardée à
+  côté des sorties, écrite après un `rustc` réussi, effacée avant d'en
+  lancer un. Une date changée sans changement de contenu ne refait rien.
+- **Refusé, pour l'instant** : `build.rs`, macros procédurales, paquets
+  hors de l'espace de travail (`vendor/`), `lto`, profils hérités ; `-j`
+  (une unité après l'autre) et le verrou de `/target` viennent avec
+  `build.rs` (0.16.0).
+- **Preuve sur l'hôte** (`sbuild-vs-cargo`, essais de
+  `toolchain/sbuild`) : les 24 bibliothèques `no_std` de Basalte
+  (`lib/`), profils `dev` et `release`, et un espace d'essai (défauts,
+  optionnelles, faibles, renommage, dépendance de développement non
+  unifiée, nom de bibliothèque à part, lints, profils, `rustflags`) :
+  mêmes commandes que `cargo build -v` ; construction réelle de l'espace
+  d'essai, rien à refaire la seconde fois ni après une réécriture à
+  l'identique, la chaîne des dépendants après un changement.
+- **L'assembleur 16 bits** n'est pas requis : les bibliothèques visées
+  (`frame-alloc`, `cap` et leurs dépendances) n'ont pas d'assembleur ;
+  seul `kernel/src/smp.rs` emploie `.code16` et `.org`, au jalon 5.6.
+
 ## 12. Laissé aux plans
 
 - Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.

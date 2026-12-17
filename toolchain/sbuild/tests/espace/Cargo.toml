@@ -1,0 +1,28 @@
+# Espace de travail d'essai de sbuild : fonctionnalités par défaut,
+# optionnelles, renommage, dépendance de développement qui ajoute une
+# fonctionnalité (non unifiée), nom de bibliothèque à part, lints, profils.
+[workspace]
+resolver = "3"
+members = ["a", "b", "c"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unused = { level = "deny", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+
+[profile.dev]
+opt-level = 1
+codegen-units = 4
+panic = "abort"
+
+[profile.release]
+debug = 1
+overflow-checks = true
+strip = "symbols"

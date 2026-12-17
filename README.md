@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.13.0 — macros isolées et assembleur sous Silex.** Un programme Rust
+**État : 0.14.0 — `sbuild` sur l'hôte.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -96,6 +96,15 @@ sur sa sortie d'erreur sans troubler le pont. Et **`asm!` et
 l'assembleur de Basalte, que `rustc` lance depuis `/toolchain/bin`.
 Pas encore : l'éditeur `edit` (il attend le terminal), le trampoline 16
 bits de démarrage des cœurs (`.code16`).
+
+Depuis 0.14.0, **`sbuild`** (`toolchain/sbuild`), le pilote de
+construction qui remplacera `cargo` sous Silex : il lit le plan de
+`cargo metadata` fait sur l'hôte, les `Cargo.toml` et
+`.cargo/config.toml`, résout les fonctionnalités et lance `rustc` avec
+les mêmes arguments que `cargo build -v` — vérifié sur les 24
+bibliothèques `no_std` de Basalte — et ne refait que ce dont le contenu
+a changé. Il tourne sur l'hôte ; construit pour Silex, il n'y est pas
+encore lancé.
 
 ## Construire et essayer
 
@@ -212,7 +221,7 @@ accorde au lanceur d'essais un journal de 8 Kio/s (A23).
 | [5.1](docs/plans/etape-5-1-rustc-construit-sur-l-hote.md) | 0.7.0, 0.8.0, 0.10.0, suite | `rustc` pour Silex construit sur l'hôte ; décisions mesurées (0.7.0 : la chaîne croisée par `x.py`, livré ; 0.8.0 : `rustc` statique avec Cranelift qui tourne sur Silex, livré ; 0.10.0 : `rustc` compile en objet sous Silex, `/toolchain` monté, livré ; 0.11.0 : `wild` lie sous Silex les programmes de l'espace utilisateur, livré ; `wild` pour le noyau, `silex-pe`, rapport à suivre) |
 | [5.2](docs/plans/etape-5-2-hello-world-sur-silex.md) | 0.11.0 | « hello world » compilé sur Silex (livré : `bonjour` compilé, lié et lancé sous Silex ; fermé en 0.11.2, reproductibilité et essais `tests/ui` reportés à 5.7 et 5.6) |
 | [5.3](docs/plans/etape-5-3-macros-assembleur-edit.md) | 0.12.0, 0.13.0, suite | macros procédurales en processus (livré en 0.12.0), macro sans capacité et assembleur `silex-as` (livrés en 0.13.0), éditeur `edit` (attend le terminal) |
-| [5.4](docs/plans/etape-5-4-sbuild-premier-crate-du-noyau.md) | 0.10.0 | `sbuild` ; premier crate `no_std` du noyau construit sur Silex |
+| [5.4](docs/plans/etape-5-4-sbuild-premier-crate-du-noyau.md) | 0.14.0, suite | `sbuild` sur l'hôte (livré en 0.14.0) ; premier crate `no_std` du noyau construit sur Silex (0.15.0) ; `build.rs`, `-j`, verrou (0.16.0) |
 | [5.5](docs/plans/etape-5-5-xtask-espace-utilisateur.md) | 0.11.0 | `xtask` sur Silex ; tout l'espace utilisateur |
 | [5.6](docs/plans/etape-5-6-silex-construit-silex.md) | 0.12.0 | le noyau et le chargeur : Silex construit Silex |
 | [5.7](docs/plans/etape-5-7-reproductibilite-llvm-cranelift.md) | 0.13.0 | image de preuve identique au bit près ; LLVM contre Cranelift |

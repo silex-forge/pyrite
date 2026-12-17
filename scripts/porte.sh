@@ -83,26 +83,35 @@ CARGO_TARGET_DIR="$root/target/pyrite-services" \
     cargo clippy --manifest-path services/pyrite-toolchaind/Cargo.toml --locked --release \
     --target x86_64-unknown-none -- -D warnings
 
+# Outils de l'hôte essayés sans informations de débogage : elles
+# pèseraient des Gio dans target/ pour rien.
 step "éditeur de liens (toolchain/wild, hôte : format, clippy, essais)"
 scripts/crates.sh >/dev/null
 cargo fmt --manifest-path toolchain/wild/Cargo.toml --check
-CARGO_TARGET_DIR="$root/target/wild-hote" \
+CARGO_TARGET_DIR="$root/target/wild-hote" CARGO_PROFILE_DEV_DEBUG=0 \
     cargo clippy --manifest-path toolchain/wild/Cargo.toml --locked --all-targets -- -D warnings
-CARGO_TARGET_DIR="$root/target/wild-hote" \
+CARGO_TARGET_DIR="$root/target/wild-hote" CARGO_PROFILE_DEV_DEBUG=0 \
     cargo test --manifest-path toolchain/wild/Cargo.toml --locked -q
 
 step "assembleur (toolchain/silex-as, hôte : format, clippy, essais contre GNU as)"
 cargo fmt --manifest-path toolchain/silex-as/Cargo.toml --check
-CARGO_TARGET_DIR="$root/target/silex-as-hote" \
+CARGO_TARGET_DIR="$root/target/silex-as-hote" CARGO_PROFILE_DEV_DEBUG=0 \
     cargo clippy --manifest-path toolchain/silex-as/Cargo.toml --locked --all-targets -- -D warnings
-CARGO_TARGET_DIR="$root/target/silex-as-hote" \
+CARGO_TARGET_DIR="$root/target/silex-as-hote" CARGO_PROFILE_DEV_DEBUG=0 \
     cargo test --manifest-path toolchain/silex-as/Cargo.toml --locked -q
+
+step "pilote de construction (toolchain/sbuild, hôte : format, clippy, essais, sbuild-vs-cargo sur Basalte)"
+cargo fmt --manifest-path toolchain/sbuild/Cargo.toml --check
+CARGO_TARGET_DIR="$root/target/sbuild-hote" CARGO_PROFILE_DEV_DEBUG=0 \
+    cargo clippy --manifest-path toolchain/sbuild/Cargo.toml --locked --all-targets -- -D warnings
+SBUILD_BASALTE="$root/target/basalte" CARGO_TARGET_DIR="$root/target/sbuild-hote" CARGO_PROFILE_DEV_DEBUG=0 \
+    cargo test --manifest-path toolchain/sbuild/Cargo.toml --locked -q
 
 step "cible"
 scripts/cible.sh
 
 step "std et exemples pour la cible"
-for example in exemples/*/ toolchain/wild toolchain/silex-as; do
+for example in exemples/*/ toolchain/wild toolchain/silex-as toolchain/sbuild; do
     scripts/std.sh "$example"
 done
 scripts/conformes.sh
