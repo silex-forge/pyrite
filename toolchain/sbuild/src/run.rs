@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sha2::{Digest, Sha256};
+use onyx_crypto::digest::Sha256Stream;
 
 use crate::units::Graph;
 
@@ -59,17 +59,17 @@ fn fingerprint(
     sources: &[PathBuf],
     deps: &[String],
 ) -> Option<String> {
-    let mut h = Sha256::new();
+    let mut h = Sha256Stream::new();
     h.update(rustc_version.as_bytes());
     for a in args {
         h.update(a.as_bytes());
-        h.update([0]);
+        h.update(&[0]);
     }
     for s in sources {
         let bytes = fs::read(root.join(s)).ok()?;
         h.update(s.as_os_str().as_encoded_bytes());
-        h.update([0]);
-        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(&[0]);
+        h.update(&(bytes.len() as u64).to_le_bytes());
         h.update(&bytes);
     }
     for d in deps {

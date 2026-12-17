@@ -52,10 +52,11 @@ son code. Le corpus `toolchain/silex-as/corpus` est tiré de l'assembleur
 de Basalte (MIT OR Apache-2.0, les auteurs de Silex).
 
 Le pilote de construction (`toolchain/sbuild`) est écrit ici ; il lit
-le JSON par `serde_json`, le TOML par `toml` et calcule ses empreintes
-par `sha2` (MIT OR Apache-2.0), et leurs dépendances (licences MIT ou
-Apache-2.0), prises sur crates.io à la version de
-`toolchain/sbuild/Cargo.lock`, non copiées dans ce dépôt.
+le JSON par `serde_json` et le TOML par `toml` (MIT OR Apache-2.0), et
+calcule ses empreintes par `onyx-crypto` (dépôt Onyx, MIT OR
+Apache-2.0, les auteurs de Silex, pris à son tag publié) ; ces crates et
+leurs dépendances (licences MIT ou Apache-2.0) sont prises à la version
+de `toolchain/sbuild/Cargo.lock`, non copiées dans ce dépôt.
 
 Les autres projets tiers cités (rustc_codegen_cranelift, Motor OS…) le
 sont par référence, sans copie de leur code.

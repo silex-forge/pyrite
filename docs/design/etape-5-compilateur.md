@@ -648,7 +648,8 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   `-L dependency`, `--extern` vers les `.rmeta`, `rustflags` en dernier),
   aux empreintes de nommage près (`-C metadata`, `-C extra-filename` :
   un SHA-256 tronqué du paquet, de la cible, du profil, des
-  fonctionnalités et des dépendances) et sans `--error-format=json`.
+  fonctionnalités et des dépendances ; SHA-256 d'Onyx, seule couche
+  cryptographique de Silex, depuis 0.14.1) et sans `--error-format=json`.
   `sbuild build --dry-run` les écrit.
 - **Reconstruire selon le contenu** : l'empreinte d'une unité est faite
   de la version de `rustc`, de ses arguments, du contenu de chaque source

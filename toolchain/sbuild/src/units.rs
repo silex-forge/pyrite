@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
+use onyx_crypto::digest::Sha256Stream;
 
 use crate::features::Activation;
 use crate::manifest::{self, Profile};
@@ -62,10 +62,10 @@ pub struct Settings<'a> {
 }
 
 fn short_hash(parts: &[&str]) -> String {
-    let mut h = Sha256::new();
+    let mut h = Sha256Stream::new();
     for p in parts {
         h.update(p.as_bytes());
-        h.update([0]);
+        h.update(&[0]);
     }
     h.finalize()[..8]
         .iter()
@@ -283,4 +283,20 @@ fn implicit_features<'a>(plan: &'a Plan, id: &'a str) -> impl Iterator<Item = &'
             let explicit = format!("dep:{name}");
             !pkg.features.values().flatten().any(|e| *e == explicit)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// L'empreinte de nommage est un SHA-256 tronqué des parties, chacune
+    /// suivie d'un zéro : la même valeur qu'en 0.14.0 (référence calculée
+    /// à part, `hashlib.sha256(b"essai-a\0x86_64-unknown-none\0")`).
+    #[test]
+    fn empreinte_de_nommage_stable() {
+        assert_eq!(
+            short_hash(&["essai-a", "x86_64-unknown-none"]),
+            "190783baa156ecb2"
+        );
+    }
 }

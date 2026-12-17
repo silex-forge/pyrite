@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.1 — 2026-12-17 · « Les empreintes par Onyx »
+
+- `sbuild` calcule ses empreintes (nommage et contenu) par `onyx_crypto::digest::Sha256Stream` (Onyx v0.13.0, fonctionnalité `hash`, dépendance git épinglée sur le tag) au lieu de la crate `sha2` : Onyx est la seule couche cryptographique de Silex. Mêmes empreintes qu'en 0.14.0 : un essai fixe la valeur de référence de l'empreinte de nommage, `sbuild-vs-cargo` et la construction réelle repassent.
+- `sbuild` pour Silex reconstruit (957 Ko, conforme).
+- NOTICE et conception (11.7) à jour.
+
 ## 0.14.0 — 2026-12-17 · « sbuild sur l'hôte »
 
 Jalon 5.4, première version : le pilote de construction qui remplacera `cargo` sous Silex lance `rustc` comme `cargo build -v`.
