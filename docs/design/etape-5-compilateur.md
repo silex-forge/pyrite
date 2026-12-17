@@ -485,6 +485,69 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   manquait de mémoire avant 0019. Sur l'hôte, un `bonjour` pour Silex lié
   par le même `wild` démarre sous QEMU.
 
+### 11.5 Macros procédurales sous Silex (0.12.0)
+
+- **Le choix : un processus à part**, pas le chargement dynamique.
+  Silex n'a ni chargeur de bibliothèques ni `dlopen` ; en écrire un
+  (relocations, symboles, TLS d'un module chargé tard) dans `rt` serait
+  du code de plus, privilégié, dans chaque processus. Le pont de
+  `proc_macro` est déjà fait pour la séparation : `rustc` et la macro
+  n'échangent que des tampons d'octets (poignées numérotées, symboles en
+  chaînes) par une fonction `dispatch`. Il suffit de faire passer ces
+  tampons par des tuyaux. Sûr de surcroît : la macro ne partage plus la
+  mémoire de `rustc`, une macro qui meurt ou qui ment ne le fait pas
+  paniquer, et elle tournera un jour sans capacité (plan 5.3, tâche 3).
+- **Côté macro** : sur un `rustc` qui tourne sur Silex et pour Silex, une
+  crate `proc-macro` est **liée en exécutable** (`static-pie`, par `wild`)
+  ; le harnais des macros (`rustc_builtin_macros`) y ajoute un point
+  d'entrée `#[rustc_main] fn main() { proc_macro::bridge::remote::serve(_DECLS) }`.
+  `--list` écrit la liste des macros (genre, nom, attributs d'aide) ;
+  `--expand <n>` déroule la macro `n`, son pont sur l'entrée et la sortie
+  standard. Le fichier garde le nom d'une bibliothèque
+  (`lib<nom>.so`) et ses métadonnées (section `.rustc`), que `rustc`
+  lit comme celles d'une bibliothèque dynamique.
+- **Côté `rustc`** : `rustc_metadata` lance `<macro> --list` au lieu de
+  `dlopen` et fait de chaque entrée une macro dont le client est
+  `Remote` ; `Client::run` passe alors par une stratégie d'exécution qui
+  lance `<macro> --expand <n>` et sert ses requêtes. Trames : étiquette,
+  longueur (u64), charge ; 1 Gio au plus ; une trame tronquée, trop longue,
+  inattendue, ou un enfant mort deviennent une panique de la macro,
+  rapportée par `rustc`.
+- **Correctifs** : `toolchain/compilateur/0003-macros-procedurales-silex.patch`
+  (`rustc_session` : `proc_macro_as_executable`, sortie permise ;
+  `rustc_codegen_ssa` : édition des liens en exécutable ; `rustc_passes`
+  : point d'entrée cherché ; harnais ; `rustc_metadata` ; la section
+  `.rustc` des métadonnées marquée `SHF_GNU_RETAIN`, que `wild`, qui
+  nettoie par défaut les sections non référencées, jetait sinon ; et
+  Cranelift construit avec sa fonctionnalité `unwinding`, sans laquelle
+  `catch_unwind` ne rattrape rien dans le code compilé sous Silex : une
+  macro qui panique finissait avec 101 au lieu de rendre sa panique) et
+  `toolchain/patches/0020-silex-macros-procedurales.patch`
+  (`proc_macro::bridge::remote`, le champ `remote` de `Client`). Rien ne
+  change pour la chaîne de l'hôte : elle construit le compilateur pour
+  Silex avec des macros pour Linux (premier essai : le compilateur pour
+  Silex ne se liait plus, ses macros étant devenues des exécutables de
+  Silex ; la règle ne vaut donc que pour un `rustc` qui tourne sur
+  Silex).
+- **Preuve** (scénario `rustc-silex`, fin) : sous Silex, `rustc
+  --crate-type proc-macro` (édition 2021) fait d'une dérivation maison
+  (`#[proc_macro_derive(Bonjour, attributes(salut))]`) l'exécutable
+  `/libbonjour_derive.so` ; `rustc --extern
+  bonjour_derive=/libbonjour_derive.so` (édition 2024) compile une crate
+  qui la dérive ; le programme écrit `bonjour de Silex, champ salut`.
+  Une macro de la même crate qui panique : `rustc` rapporte `proc macro
+  panicked` avec le message de la macro, et finit avec 1. La sortie
+  d'erreur d'une macro est recopiée sur celle de `rustc` et citée
+  quand la macro échoue.
+  Avec et sans KVM : chaque `rustc` prend 36 à 38 s avec KVM, 218 à
+  234 s sans (la lecture de la chaîne d'abord, 11.3). Rouge vu d'abord : `dropping unsupported
+  crate type proc-macro`.
+- **Pas encore** : la macro sans capacité ni espace de noms, l'échéance
+  (`proc-macro-sandbox`) ; une macro qui écrit sur sa sortie standard
+  casse le pont (à rediriger) ; l'assembleur (`asm!`, `global_asm!`) :
+  Cranelift confie l'assembleur en ligne à un assembleur externe (`as`),
+  absent de Silex ; il faut `silex-as` (plan 5.3, tâches 4 et 6).
+
 ## 12. Laissé aux plans
 
 - Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.

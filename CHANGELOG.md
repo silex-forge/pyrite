@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0 — 2026-12-17 · « Macros procédurales sous Silex »
+
+Jalon 5.3, première version : une crate qui dérive une macro procédurale maison se compile et s'exécute sous Silex.
+
+- **Une macro, un processus** : Silex ne charge pas de bibliothèque dynamique ; sur un `rustc` qui tourne sur Silex, une crate `proc-macro` est liée en exécutable (`static-pie`, par `wild`), dont le harnais des macros fournit le point d'entrée (`proc_macro::bridge::remote::serve`). `rustc` le lance avec `--list` (genre, nom et attributs d'aide de chaque macro) au lieu de `dlopen`, puis avec `--expand <n>` pour chaque déroulement : le pont de `proc_macro`, déjà fait de tampons d'octets, passe par l'entrée et la sortie standard de l'enfant (trames étiquette + longueur, 1 Gio au plus). Une macro qui meurt, se tait ou parle hors protocole devient une panique de la macro, rapportée par `rustc` ; sa sortie d'erreur est recopiée sur celle de `rustc` et citée quand elle échoue. Choix écrit dans la conception de l'étape 5 (11.5).
+- **Correctifs** : du compilateur, `0003-macros-procedurales-silex` (sortie `proc-macro` permise et liée en exécutable, point d'entrée, chargement par `--list`, section `.rustc` des métadonnées marquée `SHF_GNU_RETAIN` — `wild` la jetait —, Cranelift construit avec son dérouleur : sans lui, `catch_unwind` ne rattrapait rien dans le code compilé sous Silex) ; de `library/`, `0020-silex-macros-procedurales` (`proc_macro::bridge::remote`). La chaîne de l'hôte ne change pas : un premier essai, qui valait aussi pour elle, faisait des macros du compilateur des exécutables de Silex et le compilateur pour Silex ne se liait plus.
+- **Scénario `rustc-silex`** : sous Silex, `#[proc_macro_derive(Bonjour, attributes(salut))]` (édition 2021) compilée en `/libbonjour_derive.so`, une crate (édition 2024) qui la dérive compilée et lancée (`bonjour de Silex, champ salut`), une macro qui panique rapportée par `rustc` (`proc macro panicked`, code 1) ; avec et sans KVM (36 à 38 s par `rustc` avec KVM, 218 à 234 s sans). Rouges vus d'abord : `dropping unsupported crate type proc-macro`, puis `no .rustc section`, puis la macro qui panique finissant avec 101.
+- Exécuteur : délai de 30 min pour la compilation sans KVM.
+- Conception (étape 5 : 11.5), plan 5.3, README à jour.
+
 ## 0.11.2 — 2026-12-17 · « Ce que coûte la lecture »
 
 - **A1 mesurée** : `exemples/compilation` relit, après la compilation, ce que `rustc` et `wild` lisent (`measure: reading rustc…`, `measure: reading toolchain…`). Lire l'exécutable `rustc` (82,7 Mo) prend 16,9 s avec KVM et 84,8 s sans, 43 % de `rustc bonjour.rs` (39,6 s et 198,0 s) ; lire `rustc`, `wild` et la `std` de la cible (205 Mo) prend 40,8 s et 202,7 s, autant que toute la compilation (4,9 Mo/s avec KVM, 1,0 Mo/s sans). Ce qu'images partagées en lecture seule feraient gagner est écrit dans les exigences amont (« A1 mesurée »). Le scénario `rustc-silex` exige la mesure.

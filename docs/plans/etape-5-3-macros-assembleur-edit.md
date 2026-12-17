@@ -6,6 +6,21 @@ Plan du jalon 5.3 · Règles communes : [etape-5-0-regles-communes.md](etape-5-0
 la macro tourne **sans aucune capacité** ; l'assembleur en ligne et global
 du projet s'assemble sur Silex ; on édite un fichier dans le terminal.
 
+**État (0.12.0)** : macros procédurales sous Silex, par un **processus à
+part** (tâches 1 et 2, sous une forme plus simple : pas de protocole
+`silex-pm` séparé, le pont de `proc_macro` passe tel quel par des trames
+étiquette + longueur sur les tuyaux de l'enfant ; conception de l'étape
+5, 11.5). Une crate `proc-macro` construite sous Silex est un exécutable
+que `rustc` lance (`--list`, `--expand <n>`). Scénario `rustc-silex` :
+une dérivation maison avec attribut d'aide, compilée sous Silex
+(édition 2021), dérivée par une crate compilée sous Silex (édition 2024),
+exécutée — preuve `proc-macro` avec une macro maison au lieu de `serde`
+(pas encore de dépôt de crates sous Silex). Restent : tâche 3 (la macro
+sans capacité ni espace de noms, échéance : `proc-macro-sandbox`),
+tâches 4 et 6 (`silex-as` : Cranelift confie `asm!` et `global_asm!` à
+un assembleur externe, `as`, absent de Silex), tâche 5 (`edit`, qui
+attend le terminal).
+
 **Preuves**
 
 | Scénario | Critère |

@@ -1,0 +1,161 @@
+--- a/compiler/rustc_builtin_macros/src/proc_macro_harness.rs
++++ b/compiler/rustc_builtin_macros/src/proc_macro_harness.rs
+@@ -385,9 +385,44 @@
+         cx.attr_nested_word(sym::allow, sym::deprecated, span),
+     ]);
+ 
+-    let block = ast::ConstItemRhsKind::new_body(cx.expr_block(
+-        cx.block(span, thin_vec![cx.stmt_item(span, krate), cx.stmt_item(span, decls_static)]),
+-    ));
++    let mut stmts = thin_vec![cx.stmt_item(span, krate), cx.stmt_item(span, decls_static)];
++    // Silex : la crate est liée en exécutable ; son point d'entrée sert ses
++    // macros à `rustc` par ses tuyaux :
++    // `#[rustc_main] fn main() { proc_macro::bridge::remote::serve(_DECLS) }`.
++    if rustc_session::output::proc_macro_as_executable(cx.sess) {
++        let serve = cx.expr_path(cx.path(
++            span,
++            vec![
++                proc_macro,
++                bridge,
++                Ident::from_str_and_span("remote", span),
++                Ident::from_str_and_span("serve", span),
++            ],
++        ));
++        let decls = cx.expr_path(cx.path(span, vec![Ident::new(sym::_DECLS, span)]));
++        let body = cx.block(span, thin_vec![cx.stmt_expr(cx.expr_call(span, serve, thin_vec![decls]))]);
++        let decl = cx.fn_decl(ThinVec::new(), ast::FnRetTy::Default(span));
++        let main = ast::ItemKind::Fn(Box::new(ast::Fn {
++            defaultness: ast::Defaultness::Implicit,
++            sig: ast::FnSig { decl, header: ast::FnHeader::default(), span },
++            ident: Ident::new(sym::main, span),
++            generics: ast::Generics::default(),
++            contract: None,
++            body: Some(body),
++            define_opaque: None,
++            eii_impls: ThinVec::new(),
++        }));
++        let main = Box::new(ast::Item {
++            attrs: thin_vec![cx.attr_word(sym::rustc_main, span)],
++            id: ast::DUMMY_NODE_ID,
++            kind: main,
++            vis: ast::Visibility { span, kind: ast::VisibilityKind::Inherited, tokens: None },
++            span,
++            tokens: None,
++        });
++        stmts.push(cx.stmt_item(span, main));
++    }
++    let block = ast::ConstItemRhsKind::new_body(cx.expr_block(cx.block(span, stmts)));
+ 
+     let anon_constant = cx.item_const(
+         span,
+--- a/compiler/rustc_codegen_cranelift/Cargo.toml
++++ b/compiler/rustc_codegen_cranelift/Cargo.toml
+@@ -49,6 +49,10 @@
+ jit = ["cranelift-jit", "libloading"]
+ inline_asm_sym = []
+ unwinding = [] # Not yet included in unstable-features for performance reasons
++# Pyrite : le dérouleur de piles est en service (Silex : `panic = unwind`,
++# `catch_unwind` qui rattrape, destructeurs lancés pendant une panique ;
++# sans lui, une macro procédurale qui panique tue son processus).
++default = ["unwinding"]
+ 
+ [package.metadata.rust-analyzer]
+ rustc_private = true
+--- a/compiler/rustc_codegen_ssa/src/back/link.rs
++++ b/compiler/rustc_codegen_ssa/src/back/link.rs
+@@ -1838,6 +1838,14 @@
+ }
+ 
+ fn link_output_kind(sess: &Session, crate_type: CrateType) -> LinkOutputKind {
++    // Silex : une crate `proc-macro` est un exécutable.
++    let crate_type = if crate_type == CrateType::ProcMacro
++        && rustc_session::output::proc_macro_as_executable(sess)
++    {
++        CrateType::Executable
++    } else {
++        crate_type
++    };
+     let kind = match (crate_type, sess.crt_static(Some(crate_type)), sess.relocation_model()) {
+         (CrateType::Executable, _, _) if sess.is_wasi_reactor() => LinkOutputKind::WasiReactorExe,
+         (CrateType::Executable, false, RelocModel::Pic | RelocModel::Pie) => {
+--- a/compiler/rustc_codegen_ssa/src/back/metadata.rs
++++ b/compiler/rustc_codegen_ssa/src/back/metadata.rs
+@@ -593,7 +593,15 @@
+     match file.format() {
+         BinaryFormat::Elf => {
+             // Explicitly set no flags to avoid SHF_ALLOC default for data section.
+-            file.section_mut(section).flags = SectionFlags::Elf { sh_flags: 0 };
++            // Silex : la crate `proc-macro` est un exécutable, que l'éditeur
++            // de liens nettoie de ses sections non référencées ; la section
++            // des métadonnées est gardée (`SHF_GNU_RETAIN`).
++            let sh_flags = if rustc_session::output::proc_macro_as_executable(sess) {
++                u64::from(object::elf::SHF_GNU_RETAIN)
++            } else {
++                0
++            };
++            file.section_mut(section).flags = SectionFlags::Elf { sh_flags };
+         }
+         _ => {}
+     };
+--- a/compiler/rustc_metadata/src/creader.rs
++++ b/compiler/rustc_metadata/src/creader.rs
+@@ -922,6 +922,20 @@
+         Ok(crate_num_map)
+     }
+ 
++    /// Silex : la crate de macros est un exécutable, lancé à part
++    /// (`proc_macro::bridge::remote`), jamais chargé.
++    #[cfg(target_os = "silex")]
++    fn dlsym_proc_macros(
++        &self,
++        _sess: &Session,
++        path: &Path,
++        _stable_crate_id: StableCrateId,
++    ) -> Result<&'static [ProcMacro], CrateError> {
++        rustc_proc_macro::bridge::remote::load(path)
++            .map_err(|e| DylibError::DlOpen(path.display().to_string(), e).into())
++    }
++
++    #[cfg(not(target_os = "silex"))]
+     fn dlsym_proc_macros(
+         &self,
+         sess: &Session,
+--- a/compiler/rustc_passes/src/entry.rs
++++ b/compiler/rustc_passes/src/entry.rs
+@@ -21,7 +21,11 @@
+ }
+ 
+ fn entry_fn(tcx: TyCtxt<'_>, (): ()) -> Option<(DefId, EntryFnType)> {
+-    let any_exe = tcx.crate_types().contains(&CrateType::Executable);
++    // Silex : une crate `proc-macro` est un exécutable, dont le harnais
++    // des macros procédurales fournit le point d'entrée.
++    let any_exe = tcx.crate_types().contains(&CrateType::Executable)
++        || (tcx.crate_types().contains(&CrateType::ProcMacro)
++            && rustc_session::output::proc_macro_as_executable(tcx.sess));
+     if !any_exe {
+         // No need to find a main function.
+         return None;
+--- a/compiler/rustc_session/src/output.rs
++++ b/compiler/rustc_session/src/output.rs
+@@ -120,8 +120,21 @@
+     }
+ }
+ 
++/// Silex : sans chargement dynamique, une crate `proc-macro` est liée en
++/// exécutable, que `rustc` lance pour dérouler ses macros (le pont de
++/// `proc_macro` passe par ses tuyaux : `proc_macro::bridge::remote`).
++/// Seulement pour un `rustc` qui tourne sur Silex : une macro sert l'hôte
++/// qui la lance ; ailleurs (la chaîne croisée de l'hôte, qui construit le
++/// compilateur pour Silex avec ses macros pour l'hôte), rien ne change.
++pub fn proc_macro_as_executable(sess: &Session) -> bool {
++    cfg!(target_os = "silex") && sess.target.os == rustc_target::spec::Os::Silex
++}
++
+ /// Checks if target supports crate_type as output
+ pub fn invalid_output_for_target(sess: &Session, crate_type: CrateType) -> bool {
++    if crate_type == CrateType::ProcMacro && proc_macro_as_executable(sess) {
++        return !sess.target.executables;
++    }
+     if let CrateType::Cdylib | CrateType::Dylib | CrateType::ProcMacro = crate_type {
+         if !sess.target.dynamic_linking {
+             return true;

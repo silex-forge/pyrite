@@ -1,0 +1,499 @@
+diff --git a/proc_macro/src/bridge/client.rs b/proc_macro/src/bridge/client.rs
+index 696cd4e..a20f98b 100644
+--- a/proc_macro/src/bridge/client.rs
++++ b/proc_macro/src/bridge/client.rs
+@@ -214,6 +214,24 @@ pub struct Client<I, O> {
+     pub(super) run: extern "C" fn(BridgeConfig<'_>) -> Buffer,
+ 
+     pub(super) _marker: PhantomData<fn(I) -> O>,
++
++    /// Silex : la macro d'un exécutable lancé à part (`remote`), ou `None`
++    /// pour une macro de ce processus.
++    #[cfg(target_os = "silex")]
++    pub(super) remote: Option<&'static super::remote::Remote>,
++}
++
++#[cfg(target_os = "silex")]
++impl<I, O> Client<I, O> {
++    /// Le client d'une macro d'un exécutable lancé à part.
++    pub(super) fn remote(remote: &'static super::remote::Remote) -> Self {
++        Client {
++            handle_counters: &COUNTERS,
++            run: super::remote::unreachable_run,
++            _marker: PhantomData,
++            remote: Some(remote),
++        }
++    }
+ }
+ 
+ impl<I, O> Copy for Client<I, O> {}
+@@ -299,6 +317,8 @@ impl Client<crate::TokenStream, crate::TokenStream> {
+                 run_client(bridge, |input| f(crate::TokenStream(Some(input))).0)
+             }),
+             _marker: PhantomData,
++            #[cfg(target_os = "silex")]
++            remote: None,
+         }
+     }
+ }
+@@ -315,6 +335,8 @@ impl Client<(crate::TokenStream, crate::TokenStream), crate::TokenStream> {
+                 })
+             }),
+             _marker: PhantomData,
++            #[cfg(target_os = "silex")]
++            remote: None,
+         }
+     }
+ }
+diff --git a/proc_macro/src/bridge/mod.rs b/proc_macro/src/bridge/mod.rs
+index 72f4e2d..7d3c5e6 100644
+--- a/proc_macro/src/bridge/mod.rs
++++ b/proc_macro/src/bridge/mod.rs
+@@ -100,6 +100,10 @@ mod handle;
+ #[macro_use]
+ #[forbid(unsafe_code)]
+ mod rpc;
++/// Silex : macros procédurales dans un processus à part.
++#[cfg(target_os = "silex")]
++#[forbid(unsafe_code)]
++pub mod remote;
+ #[allow(unsafe_code)]
+ mod selfless_reify;
+ #[forbid(unsafe_code)]
+diff --git a/proc_macro/src/bridge/remote.rs b/proc_macro/src/bridge/remote.rs
+new file mode 100644
+index 0000000..dc4341a
+--- /dev/null
++++ b/proc_macro/src/bridge/remote.rs
+@@ -0,0 +1,365 @@
++//! Silex : macros procédurales dans un processus à part.
++//!
++//! Silex ne charge pas de bibliothèque dynamique : une crate `proc-macro`
++//! construite pour Silex est un **exécutable** (le harnais de `rustc` y
++//! ajoute un point d'entrée qui appelle [`serve`]). `rustc` la lance :
++//!
++//! - `<macro> --list` : l'exécutable écrit la liste de ses macros (genre,
++//!   nom, attributs d'aide), dans l'ordre de ses déclarations ; `rustc` en
++//!   fait des [`ProcMacro`] dont le client est [`Remote`] ([`load`]) ;
++//! - `<macro> --expand <n>` : l'exécutable déroule la macro `n` ; le pont
++//!   de `proc_macro` (des tampons d'octets, poignées et symboles déjà
++//!   sérialisés) passe par l'entrée et la sortie standard de l'enfant au
++//!   lieu d'un appel de fonction.
++//!
++//! Trames : une étiquette (un octet), la longueur (u64 petit-boutiste),
++//! la charge. `rustc` → macro : `I` (un octet `force_show_panics`, puis
++//! l'entrée du pont), `R` (réponse à une requête). Macro → `rustc` : `L`
++//! (liste), `D` (requête au serveur), `O` (sortie du pont). Une macro qui
++//! meurt, se tait ou répond hors protocole devient une panique de la
++//! macro, que `rustc` rapporte : jamais une panique de `rustc`.
++//!
++//! La macro ne doit pas écrire sur sa sortie standard (elle porte le
++//! pont) ; sa sortie d'erreur est recopiée sur celle de `rustc`, et citée
++//! quand elle échoue.
++
++use std::io::{self, Read, Write};
++use std::path::{Path, PathBuf};
++use std::process::{Child, Command, Stdio};
++
++use super::client::{Client, ProcMacro};
++use super::rpc::Encode;
++use super::server::{Dispatcher, ExecutionStrategy, Server};
++use super::{BridgeConfig, Buffer, PanicMessage};
++
++/// Plus grande trame acceptée : 1 Gio.
++const MAX_FRAME: u64 = 1 << 30;
++
++/// Une macro d'un exécutable de macros : `rustc` la déroule en lançant
++/// `program --expand index`.
++#[derive(Debug)]
++pub struct Remote {
++    program: PathBuf,
++    index: usize,
++}
++
++fn write_frame(w: &mut impl Write, tag: u8, payload: &[u8]) -> io::Result<()> {
++    w.write_all(&[tag])?;
++    w.write_all(&(payload.len() as u64).to_le_bytes())?;
++    w.write_all(payload)?;
++    w.flush()
++}
++
++fn read_frame(r: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
++    let mut head = [0u8; 9];
++    r.read_exact(&mut head)?;
++    let mut len = [0u8; 8];
++    len.copy_from_slice(&head[1..]);
++    let len = u64::from_le_bytes(len);
++    if len > MAX_FRAME {
++        return Err(io::Error::new(io::ErrorKind::InvalidData, "proc-macro frame too long"));
++    }
++    let mut payload = Vec::new();
++    r.take(len).read_to_end(&mut payload)?;
++    if payload.len() as u64 != len {
++        return Err(io::ErrorKind::UnexpectedEof.into());
++    }
++    Ok((head[0], payload))
++}
++
++/// La sortie du pont qui rapporte `message` comme une panique de la macro.
++fn panic_output(message: String) -> Buffer {
++    let mut buf = Buffer::new();
++    Err::<(), _>(PanicMessage::String(message)).encode(&mut buf, &mut ());
++    buf
++}
++
++/// Le `run` d'un client distant : jamais appelé (le serveur passe par
++/// [`Remote`]), sinon une panique de la macro.
++pub(super) extern "C" fn unreachable_run(_config: BridgeConfig<'_>) -> Buffer {
++    panic_output("remote proc macro run in process".into())
++}
++
++/// La fin de la sortie d'erreur d'une macro, pour un message d'échec.
++fn tail(said: &str) -> String {
++    let said = said.trim_end();
++    if said.is_empty() {
++        return String::new();
++    }
++    let start = said.char_indices().rev().nth(1023).map_or(0, |(i, _)| i);
++    format!("; it said: {}", &said[start..])
++}
++
++/// Attend la fin de l'enfant sans le laisser derrière soi.
++fn reap(mut child: Child) {
++    let _ = child.kill();
++    let _ = child.wait();
++}
++
++impl Remote {
++    fn expand(
++        &self,
++        dispatcher: &mut Dispatcher<impl Server>,
++        input: Buffer,
++        force_show_panics: bool,
++    ) -> Result<Buffer, String> {
++        let program = self.program.display();
++        let mut child = Command::new(&self.program)
++            .arg("--expand")
++            .arg(self.index.to_string())
++            .stdin(Stdio::piped())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::piped())
++            .spawn()
++            .map_err(|e| format!("cannot run proc macro `{program}`: {e}"))?;
++        let (Some(mut to), Some(mut from), Some(mut errors)) =
++            (child.stdin.take(), child.stdout.take(), child.stderr.take())
++        else {
++            reap(child);
++            return Err(format!("proc macro `{program}`: no pipes"));
++        };
++        // La sortie d'erreur de la macro, lue à part (elle ne doit pas la
++        // bloquer) : recopiée sur celle de `rustc`, et citée si la macro
++        // échoue.
++        let errors = std::thread::spawn(move || {
++            let mut said = Vec::new();
++            let _ = errors.read_to_end(&mut said);
++            said
++        });
++        let result = (|| {
++            let mut first = Vec::with_capacity(input.len() + 1);
++            first.push(force_show_panics as u8);
++            first.extend_from_slice(&input);
++            drop(input);
++            write_frame(&mut to, b'I', &first)?;
++            loop {
++                match read_frame(&mut from)? {
++                    (b'D', request) => {
++                        let reply = dispatcher.dispatch(Buffer::from(request));
++                        write_frame(&mut to, b'R', &reply)?;
++                    }
++                    (b'O', output) => return Ok(Buffer::from(output)),
++                    (tag, _) => {
++                        return Err(io::Error::new(
++                            io::ErrorKind::InvalidData,
++                            format!("unexpected frame {tag:#x}"),
++                        ));
++                    }
++                }
++            }
++        })();
++        drop(to);
++        // Une macro qui s'est tue a fini : son code dit pourquoi. Sinon
++        // (réponse hors protocole), elle est arrêtée.
++        let status = match &result {
++            Err(e) if e.kind() != io::ErrorKind::UnexpectedEof => {
++                let _ = child.kill();
++                child.wait()
++            }
++            _ => child.wait(),
++        };
++        let said = errors.join().unwrap_or_default();
++        let said = String::from_utf8_lossy(&said);
++        match result {
++            Ok(output) => {
++                let _ = io::stderr().write_all(said.as_bytes());
++                Ok(output)
++            }
++            Err(e) => {
++                let status = status.map_or_else(|e| e.to_string(), |s| s.to_string());
++                Err(format!("proc macro `{program}` failed: {e} ({status}){}", tail(&said)))
++            }
++        }
++    }
++}
++
++impl ExecutionStrategy for Remote {
++    fn run_bridge_and_client(
++        &self,
++        dispatcher: &mut Dispatcher<impl Server>,
++        input: Buffer,
++        _run_client: extern "C" fn(BridgeConfig<'_>) -> Buffer,
++        force_show_panics: bool,
++    ) -> Buffer {
++        self.expand(dispatcher, input, force_show_panics).unwrap_or_else(panic_output)
++    }
++}
++
++/// Genres de macros dans la liste.
++const DERIVE: u8 = 0;
++const ATTR: u8 = 1;
++const BANG: u8 = 2;
++
++fn put_str(out: &mut Vec<u8>, s: &str) {
++    out.extend_from_slice(&(s.len() as u32).to_le_bytes());
++    out.extend_from_slice(s.as_bytes());
++}
++
++fn list(macros: &[ProcMacro]) -> Vec<u8> {
++    let mut out = Vec::new();
++    out.extend_from_slice(&(macros.len() as u32).to_le_bytes());
++    for m in macros {
++        match *m {
++            ProcMacro::CustomDerive { trait_name, attributes, .. } => {
++                out.push(DERIVE);
++                put_str(&mut out, trait_name);
++                out.extend_from_slice(&(attributes.len() as u32).to_le_bytes());
++                for a in attributes {
++                    put_str(&mut out, a);
++                }
++            }
++            ProcMacro::Attr { name, .. } => {
++                out.push(ATTR);
++                put_str(&mut out, name);
++            }
++            ProcMacro::Bang { name, .. } => {
++                out.push(BANG);
++                put_str(&mut out, name);
++            }
++        }
++    }
++    out
++}
++
++/// Lecteur de la liste, qui refuse toute donnée tronquée.
++struct Cursor<'a>(&'a [u8]);
++
++impl Cursor<'_> {
++    fn bytes(&mut self, n: usize) -> Result<&[u8], String> {
++        if self.0.len() < n {
++            return Err("truncated proc-macro list".into());
++        }
++        let (head, rest) = self.0.split_at(n);
++        self.0 = rest;
++        Ok(head)
++    }
++
++    fn u8(&mut self) -> Result<u8, String> {
++        Ok(self.bytes(1)?[0])
++    }
++
++    fn u32(&mut self) -> Result<usize, String> {
++        let mut n = [0u8; 4];
++        n.copy_from_slice(self.bytes(4)?);
++        Ok(u32::from_le_bytes(n) as usize)
++    }
++
++    fn str(&mut self) -> Result<&'static str, String> {
++        let n = self.u32()?;
++        let s = std::str::from_utf8(self.bytes(n)?).map_err(|_| "proc-macro name not UTF-8")?;
++        Ok(Box::leak(s.into()))
++    }
++}
++
++fn parse(program: &Path, bytes: &[u8]) -> Result<Vec<ProcMacro>, String> {
++    let mut c = Cursor(bytes);
++    let count = c.u32()?;
++    let mut macros = Vec::with_capacity(count.min(4096));
++    for index in 0..count {
++        let remote: &'static Remote =
++            Box::leak(Box::new(Remote { program: program.to_path_buf(), index }));
++        macros.push(match c.u8()? {
++            DERIVE => {
++                let trait_name = c.str()?;
++                let n = c.u32()?;
++                let mut attributes = Vec::with_capacity(n.min(4096));
++                for _ in 0..n {
++                    attributes.push(c.str()?);
++                }
++                ProcMacro::CustomDerive {
++                    trait_name,
++                    attributes: Box::leak(attributes.into_boxed_slice()),
++                    client: Client::remote(remote),
++                }
++            }
++            ATTR => ProcMacro::Attr { name: c.str()?, client: Client::remote(remote) },
++            BANG => ProcMacro::Bang { name: c.str()?, client: Client::remote(remote) },
++            kind => return Err(format!("unknown proc-macro kind {kind}")),
++        });
++    }
++    if !c.0.is_empty() {
++        return Err("trailing bytes in proc-macro list".into());
++    }
++    Ok(macros)
++}
++
++/// Côté `rustc` : les macros de l'exécutable `program`, lancé avec
++/// `--list`. Leur déroulement lance l'exécutable à chaque fois.
++pub fn load(program: &Path) -> Result<&'static [ProcMacro], String> {
++    let output = Command::new(program)
++        .arg("--list")
++        .stdin(Stdio::null())
++        .output()
++        .map_err(|e| format!("cannot run proc macro `{}`: {e}", program.display()))?;
++    if !output.status.success() {
++        let said = String::from_utf8_lossy(&output.stderr);
++        return Err(format!(
++            "proc macro `{}` --list: {}{}",
++            program.display(),
++            output.status,
++            tail(&said)
++        ));
++    }
++    let (tag, bytes) = read_frame(&mut &output.stdout[..])
++        .map_err(|e| format!("proc macro `{}` --list: {e}", program.display()))?;
++    if tag != b'L' {
++        return Err(format!("proc macro `{}` --list: unexpected frame", program.display()));
++    }
++    let macros = parse(program, &bytes)?;
++    Ok(Box::leak(macros.into_boxed_slice()))
++}
++
++/// Côté macro : le point d'entrée de l'exécutable d'une crate
++/// `proc-macro` construite pour Silex (ajouté par le harnais de `rustc`).
++pub fn serve(macros: &'static [ProcMacro]) {
++    let code = match serve_args(macros) {
++        Ok(()) => 0,
++        Err(e) => {
++            let _ = writeln!(io::stderr(), "proc macro: {e}");
++            2
++        }
++    };
++    std::process::exit(code)
++}
++
++fn serve_args(macros: &'static [ProcMacro]) -> Result<(), String> {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    let args: Vec<&str> = args.iter().map(String::as_str).collect();
++    let mut out = io::stdout().lock();
++    match args[..] {
++        ["--list"] => write_frame(&mut out, b'L', &list(macros)).map_err(|e| e.to_string()),
++        ["--expand", index] => {
++            let index: usize = index.parse().map_err(|_| "bad macro index")?;
++            let m = macros.get(index).ok_or("no such macro")?;
++            let mut input = io::stdin().lock();
++            let (tag, first) = read_frame(&mut input).map_err(|e| e.to_string())?;
++            let (&force, bridge_input) = match (tag, first.split_first()) {
++                (b'I', Some(split)) => split,
++                _ => return Err("unexpected first frame".into()),
++            };
++            let mut dispatch = |request: Buffer| -> Buffer {
++                let reply =
++                    write_frame(&mut out, b'D', &request).and_then(|()| read_frame(&mut input));
++                match reply {
++                    Ok((b'R', reply)) => Buffer::from(reply),
++                    // `rustc` est parti ou parle hors protocole : rien à
++                    // rendre, la macro s'arrête.
++                    _ => std::process::exit(3),
++                }
++            };
++            let config = BridgeConfig {
++                input: Buffer::from(bridge_input.to_vec()),
++                dispatch: (&mut dispatch).into(),
++                force_show_panics: force != 0,
++            };
++            let output = match *m {
++                ProcMacro::CustomDerive { client, .. } | ProcMacro::Bang { client, .. } => {
++                    (client.run)(config)
++                }
++                ProcMacro::Attr { client, .. } => (client.run)(config),
++            };
++            write_frame(&mut io::stdout().lock(), b'O', &output).map_err(|e| e.to_string())
++        }
++        _ => Err("usage: --list | --expand <index>".into()),
++    }
++}
+diff --git a/proc_macro/src/bridge/server.rs b/proc_macro/src/bridge/server.rs
+index 1151798..483b31d 100644
+--- a/proc_macro/src/bridge/server.rs
++++ b/proc_macro/src/bridge/server.rs
+@@ -87,7 +87,7 @@ macro_rules! define_dispatcher {
+         $(fn $method:ident($($arg:ident: $arg_ty:ty),* $(,)?) $(-> $ret_ty:ty)?;)*
+     ) => {
+         impl<S: Server> Dispatcher<S> {
+-            fn dispatch(&mut self, mut buf: Buffer) -> Buffer {
++            pub(super) fn dispatch(&mut self, mut buf: Buffer) -> Buffer {
+                 let Dispatcher { handle_store, server } = self;
+ 
+                 let mut reader = &buf[..];
+@@ -276,16 +276,16 @@ impl client::Client<crate::TokenStream, crate::TokenStream> {
+     where
+         S: Server,
+     {
+-        let client::Client { handle_counters, run, _marker } = *self;
+-        run_server(
+-            strategy,
+-            handle_counters,
+-            server,
+-            <MarkedTokenStream<S>>::mark(input),
+-            run,
+-            force_show_panics,
+-        )
+-        .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default())
++        let client::Client { handle_counters, run, .. } = *self;
++        let input = <MarkedTokenStream<S>>::mark(input);
++        // Silex : une macro d'un exécutable lancé à part.
++        #[cfg(target_os = "silex")]
++        if let Some(remote) = self.remote {
++            return run_server(remote, handle_counters, server, input, run, force_show_panics)
++                .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default());
++        }
++        run_server(strategy, handle_counters, server, input, run, force_show_panics)
++            .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default())
+     }
+ }
+ 
+@@ -301,15 +301,15 @@ impl client::Client<(crate::TokenStream, crate::TokenStream), crate::TokenStream
+     where
+         S: Server,
+     {
+-        let client::Client { handle_counters, run, _marker } = *self;
+-        run_server(
+-            strategy,
+-            handle_counters,
+-            server,
+-            (<MarkedTokenStream<S>>::mark(input), <MarkedTokenStream<S>>::mark(input2)),
+-            run,
+-            force_show_panics,
+-        )
+-        .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default())
++        let client::Client { handle_counters, run, .. } = *self;
++        let input = (<MarkedTokenStream<S>>::mark(input), <MarkedTokenStream<S>>::mark(input2));
++        // Silex : une macro d'un exécutable lancé à part.
++        #[cfg(target_os = "silex")]
++        if let Some(remote) = self.remote {
++            return run_server(remote, handle_counters, server, input, run, force_show_panics)
++                .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default());
++        }
++        run_server(strategy, handle_counters, server, input, run, force_show_panics)
++            .map(|s| <Option<MarkedTokenStream<S>>>::unmark(s).unwrap_or_default())
+     }
+ }

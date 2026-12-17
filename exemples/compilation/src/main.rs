@@ -16,6 +16,14 @@
 //! - `run: /bonjour said "bonjour", exit 0` : l'exécutable, lu sur le
 //!   volume d'Ardoise et lancé par `std::process::Command`, a écrit
 //!   `bonjour` ;
+//! - `rustc: exit 0` (deux fois de plus) : une macro procédurale maison
+//!   (`#[proc_macro_derive(Bonjour, attributes(salut))]`, édition 2021)
+//!   compilée en `/libbonjour_derive.so` (sous Silex, un exécutable que
+//!   `rustc` lance pour dérouler ses macros), puis `/derive.rs` (édition
+//!   2024) qui la dérive ; `run: /derive said "bonjour de Silex, champ
+//!   salut", exit 0` ; `macro panic: reported by rustc, exit 1` : une
+//!   macro de la même crate qui panique est rapportée par `rustc`, qui
+//!   finit avec 1 sans mourir ;
 //! - `measure: reading rustc took <n> ms (<b> bytes)` et `measure:
 //!   reading toolchain took <n> ms (<b> bytes, <k> files)` : ce que coûte
 //!   la lecture, par `std::fs`, de `rustc`, de `wild` et de la `std` de la
@@ -35,6 +43,61 @@ use std::process::{Command, ExitCode};
 
 /// Le programme compilé.
 const SOURCE: &str = "fn main() {\n    println!(\"bonjour\");\n}\n";
+
+/// Une macro procédurale maison : `#[derive(Bonjour)]` donne à la
+/// structure une fonction `bonjour()` qui la nomme, avec ses champs
+/// marqués `#[salut]` (attribut d'aide).
+const DERIVE_SOURCE: &str = r#"use proc_macro::{TokenStream, TokenTree};
+
+#[proc_macro_derive(Bonjour, attributes(salut))]
+pub fn derive_bonjour(input: TokenStream) -> TokenStream {
+    let tokens: Vec<TokenTree> = input.into_iter().collect();
+    let mut name = String::new();
+    let mut fields = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if token.to_string() == "struct" {
+            name = tokens[i + 1].to_string();
+        }
+        if let TokenTree::Group(group) = token {
+            let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+            for (j, t) in inner.iter().enumerate() {
+                if t.to_string() == "[salut]" {
+                    if let Some(TokenTree::Ident(field)) = inner.get(j + 1) {
+                        fields.push(field.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let said = format!("bonjour de {name}, champ {}", fields.join(", "));
+    format!("impl {name} {{ fn bonjour() -> &'static str {{ {said:?} }} }}")
+        .parse()
+        .unwrap()
+}
+
+#[proc_macro]
+pub fn panique(_input: TokenStream) -> TokenStream {
+    panic!("la macro panique")
+}
+"#;
+
+/// Une crate dont la macro panique : `rustc` doit le dire, pas mourir.
+const PANIC_USER: &str = "bonjour_derive::panique!();\nfn main() {}\n";
+
+/// La crate qui dérive `Bonjour`.
+const DERIVE_USER: &str = r#"use bonjour_derive::Bonjour;
+
+#[derive(Bonjour)]
+#[allow(dead_code)]
+struct Silex {
+    #[salut]
+    salut: u8,
+}
+
+fn main() {
+    println!("{}", Silex::bonjour());
+}
+"#;
 
 /// `rustc`, lu au service de la chaîne.
 const RUSTC: &str = "/toolchain/bin/rustc";
@@ -58,6 +121,79 @@ fn main() -> ExitCode {
             eprintln!("FAILED {why}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Quotas de `rustc` et des programmes qu'il lance (éditeur de liens,
+/// macros procédurales).
+#[derive(Clone, Copy)]
+struct Quotas {
+    rustc: u64,
+    linker: u64,
+}
+
+/// Lance `/toolchain/bin/rustc` avec `args` (et l'éditeur de liens de
+/// Silex), recopie ses diagnostics et exige le code 0 (`rustc: exit 0`).
+fn rustc(args: &[&str], quotas: Quotas) -> Result<(), String> {
+    let output = rustc_output(args, quotas)?;
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        println!("rustc: {line}");
+    }
+    match output.status.code() {
+        Some(0) => {
+            println!("rustc: exit 0");
+            Ok(())
+        }
+        other => Err(format!("rustc: {other:?} ({:?})", output.status)),
+    }
+}
+
+/// Lance `/toolchain/bin/rustc` avec `args` et rend sa sortie.
+fn rustc_output(args: &[&str], quotas: Quotas) -> Result<std::process::Output, String> {
+    step(
+        "rustc",
+        Command::new(RUSTC)
+            .args(["-C", &format!("linker={LINKER}")])
+            .args(args)
+            .env("SILEX_CHILD_QUOTA", quotas.linker.to_string())
+            .quota(quotas.rustc)
+            .output(),
+    )
+}
+
+/// Exige un exécutable ELF indépendant de la position, x86-64.
+fn check_executable(path: &str) -> Result<(), String> {
+    let program = step("read executable", fs::read(path))?;
+    let elf = program.get(..4) == Some(b"\x7fELF");
+    let pie = program.get(16..18) == Some(&[3, 0]);
+    let x86_64 = program.get(18..20) == Some(&[62, 0]);
+    if !(elf && pie && x86_64) {
+        return Err(format!("{path}: elf {elf}, pie {pie}, x86-64 {x86_64}"));
+    }
+    println!(
+        "executable: {path}, ELF position-independent x86-64, {} bytes",
+        program.len()
+    );
+    Ok(())
+}
+
+/// Lance `path` et exige qu'il écrive `expected` (une ligne) et finisse
+/// avec 0.
+fn run_program(path: &str, expected: &str) -> Result<(), String> {
+    let ran = step("run", Command::new(path).output())?;
+    let said = String::from_utf8_lossy(&ran.stdout);
+    for line in String::from_utf8_lossy(&ran.stderr).lines() {
+        println!("{path}: {line}");
+    }
+    match ran.status.code() {
+        Some(0) if said.strip_suffix('\n') == Some(expected) => {
+            println!("run: {path} said \"{expected}\", exit 0");
+            Ok(())
+        }
+        other => Err(format!(
+            "run {path}: {said:?}, {other:?} ({:?})",
+            ran.status
+        )),
     }
 }
 
@@ -96,48 +232,90 @@ fn run() -> Result<(), String> {
     step("write source", fs::write("/bonjour.rs", SOURCE))?;
     println!("source: /bonjour.rs written");
 
+    let quotas = Quotas {
+        rustc: rustc_quota,
+        linker: linker_quota,
+    };
     let start = std::time::Instant::now();
-    let output = step(
-        "rustc",
-        Command::new(RUSTC)
-            .args(["--edition", "2024", "-C", &format!("linker={LINKER}")])
-            .args(["-o", "/bonjour", "/bonjour.rs"])
-            .env("SILEX_CHILD_QUOTA", linker_quota.to_string())
-            .quota(rustc_quota)
-            .output(),
+    rustc(
+        &["--edition", "2024", "-o", "/bonjour", "/bonjour.rs"],
+        quotas,
     )?;
-    for line in String::from_utf8_lossy(&output.stderr).lines() {
-        println!("rustc: {line}");
-    }
-    match output.status.code() {
-        Some(0) => {
-            println!("rustc: exit 0");
-            println!("measure: rustc ran in {} ms", start.elapsed().as_millis());
-        }
-        other => return Err(format!("rustc: {other:?} ({:?})", output.status)),
-    }
+    println!("measure: rustc ran in {} ms", start.elapsed().as_millis());
+    check_executable("/bonjour")?;
+    run_program("/bonjour", "bonjour")?;
 
-    let program = step("read executable", fs::read("/bonjour"))?;
-    let elf = program.get(..4) == Some(b"\x7fELF");
-    let pie = program.get(16..18) == Some(&[3, 0]);
-    let x86_64 = program.get(18..20) == Some(&[62, 0]);
-    if !(elf && pie && x86_64) {
-        return Err(format!("executable: elf {elf}, pie {pie}, x86-64 {x86_64}"));
-    }
+    // Une macro procédurale (édition 2021) compilée sous Silex, puis une
+    // crate (édition 2024) qui la dérive.
+    step(
+        "write macro",
+        fs::write("/bonjour_derive.rs", DERIVE_SOURCE),
+    )?;
+    step("write user", fs::write("/derive.rs", DERIVE_USER))?;
+    let start = std::time::Instant::now();
+    rustc(
+        &[
+            "--edition",
+            "2021",
+            "--crate-type",
+            "proc-macro",
+            "--crate-name",
+            "bonjour_derive",
+            // Comme Cargo pour une crate `proc-macro`.
+            "--extern",
+            "proc_macro",
+            "-o",
+            "/libbonjour_derive.so",
+            "/bonjour_derive.rs",
+        ],
+        quotas,
+    )?;
     println!(
-        "executable: /bonjour, ELF position-independent x86-64, {} bytes",
-        program.len()
+        "measure: proc macro compiled in {} ms",
+        start.elapsed().as_millis()
     );
+    check_executable("/libbonjour_derive.so")?;
+    let start = std::time::Instant::now();
+    rustc(
+        &[
+            "--edition",
+            "2024",
+            "--extern",
+            "bonjour_derive=/libbonjour_derive.so",
+            "-o",
+            "/derive",
+            "/derive.rs",
+        ],
+        quotas,
+    )?;
+    println!(
+        "measure: derive user compiled in {} ms",
+        start.elapsed().as_millis()
+    );
+    run_program("/derive", "bonjour de Silex, champ salut")?;
 
-    let ran = step("run /bonjour", Command::new("/bonjour").output())?;
-    let said = String::from_utf8_lossy(&ran.stdout);
-    for line in String::from_utf8_lossy(&ran.stderr).lines() {
-        println!("bonjour: {line}");
+    step("write panicking user", fs::write("/panique.rs", PANIC_USER))?;
+    let output = rustc_output(
+        &[
+            "--edition",
+            "2024",
+            "--extern",
+            "bonjour_derive=/libbonjour_derive.so",
+            "/panique.rs",
+        ],
+        quotas,
+    )?;
+    let said = String::from_utf8_lossy(&output.stderr);
+    if output.status.code() != Some(1)
+        || !said.contains("proc macro panicked")
+        || !said.contains("la macro panique")
+    {
+        for line in said.lines() {
+            println!("rustc: {line}");
+        }
+        return Err(format!("panicking macro: {:?}", output.status));
     }
-    match ran.status.code() {
-        Some(0) if said == "bonjour\n" => println!("run: /bonjour said \"bonjour\", exit 0"),
-        other => return Err(format!("run: {said:?}, {other:?} ({:?})", ran.status)),
-    }
+    println!("macro panic: reported by rustc, exit 1");
 
     measure_reading()
 }

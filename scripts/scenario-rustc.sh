@@ -20,7 +20,9 @@
 # au service de la chaîne), qui le compile et le lie par
 # `/toolchain/bin/wild` (lancé par `rustc`) en `/bonjour` (ELF indépendant
 # de la position, x86-64) ; `/bonjour`, lancé par `std::process::Command`,
-# écrit `bonjour`.
+# écrit `bonjour` ; puis une macro procédurale maison (édition 2021)
+# compilée sous Silex en exécutable de macros, et une crate (édition 2024)
+# qui la dérive : `/derive` écrit `bonjour de Silex, champ salut`.
 #
 # Les trois premières machines ont 768 Mio, le lanceur 480 Mio, `rustc`
 # 384 Mio (l'exécutable fait 80 Mio, l'image de démarrage le porte) ; la
@@ -98,7 +100,10 @@ scripts/std.sh exemples/lanceur >/dev/null 2>&1
 scripts/std.sh exemples/compilation >/dev/null 2>&1
 scripts/toolchain-image.sh >/dev/null
 program="target/exemples/x86_64-unknown-silex/release/std-compilation"
+# Trois compilations (bonjour, la macro, la crate qui la dérive) : près
+# de 15 min sans KVM.
 export PYRITE_TOOLCHAIN=1 PYRITE_MEMOIRE=1536 PYRITE_RESERVE=1200M PYRITE_QUOTA=900M
+export PYRITE_DELAI=1800
 export PYRITE_QUOTA_ENFANT=$((800 << 20))
 run 0 $((640 << 20)) <<'LINES'
 toolchain: libstd found, read-only
@@ -106,6 +111,9 @@ source: /bonjour.rs written
 rustc: exit 0
 executable: /bonjour, ELF position-independent x86-64,
 run: /bonjour said "bonjour", exit 0
+executable: /libbonjour_derive.so, ELF position-independent x86-64,
+run: /derive said "bonjour de Silex, champ salut", exit 0
+macro panic: reported by rustc, exit 1
 measure: reading toolchain took
 bye
 !FAILED
