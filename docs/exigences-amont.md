@@ -119,6 +119,33 @@ Ardoise 0.14.1, gardées pour mémoire) :
 | **A3** | **`PT_TLS` accepté** par le chargeur d'exécutables indépendants de la position (taille, alignement, `.tdata`/`.tbss`) et **`PT_GNU_EH_FRAME` noté** dans le bloc de démarrage | `lib/elf/src/pie/mod.rs` : « ni `PT_TLS`, ni `PT_INTERP` » et `PT_TLS => return Err(ElfError::ThreadLocal)` | **3.1** (`silex-spawn` ; le chargement d'`init` par le noyau peut continuer de refuser `PT_TLS`) | 4.1 (`std-tls`), 4.3 (déroulement) | bloquant |
 | **A5** | **silexfs : `rename` qui remplace atomiquement une cible existante**, création exclusive (`create_new`) atomique, dates de modification en ns strictement croissantes à chaque écriture validée | É3 (9.2) : `rename(nom, dossier_cible, nouveau_nom)` sans mot sur une cible existante ; `sbuild` et `rustc` écrivent dans un fichier temporaire puis renomment (non sourcé pour `rustc` : à vérifier) ; le verrou « une construction par `/target` » d'É5 (4) demande une création exclusive | **3.4** (écriture, lots) | 4.2, 5.4 | bloquant (5.4) |
 
+### A1 mesurée (Pyrite 0.11.2)
+
+Le scénario `rustc-silex` (`exemples/compilation`) compile et lie
+`bonjour.rs` sous Silex, puis relit par `std::fs`, au service de la
+chaîne (`pyrite-toolchaind`, messages de 256 octets), ce que `rustc` et
+`wild` lisent :
+
+| Mesure | Avec KVM | Sans KVM |
+|---|---|---|
+| `rustc bonjour.rs` (lancement, compilation, édition des liens par `wild`) | 39,6 s | 198,0 s |
+| lire l'exécutable `rustc` (82,7 Mo), que le lanceur lit pour le lancer | 16,9 s (43 %) | 84,8 s (43 %) |
+| lire `rustc`, `wild` et les 74 fichiers de la `std` de la cible (205 Mo) | 40,8 s | 202,7 s |
+| débit de lecture | 4,9 Mo/s | 1,0 Mo/s |
+
+Lire ces fichiers prend autant que toute la compilation : `rustc` lit
+son exécutable puis, pour `std`, le `rmeta` de chaque crate dont elle
+dépend (`core.rmeta` fait à lui seul 61,7 Mo), et `wild` lit les `rlib`.
+Le calcul propre (analyse, Cranelift, édition des liens) n'est pas
+séparable de la lecture par cette mesure ; il tient dans l'écart, de
+l'ordre de quelques secondes. **Ce qu'A1 ferait gagner** : l'exécutable
+projeté depuis une `Memory` partagée en lecture seule au lieu d'être lu
+puis copié, 17 s (avec KVM) par lancement de `rustc` ; avec la même
+projection pour les `rmeta` et les `rlib` (lecture seule de `/toolchain`,
+« aussi lecture des `.rlib` » ci-dessus), l'essentiel des 23 s
+restantes. Une construction lance `rustc` une fois par crate : sans A1,
+chaque crate paie au moins ces 17 s.
+
 ## Les autres
 
 | N° | Exigence | Constat | Jalon | Aval | Gravité |

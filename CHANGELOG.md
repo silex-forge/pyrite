@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.2 — 2026-12-17 · « Ce que coûte la lecture »
+
+- **A1 mesurée** : `exemples/compilation` relit, après la compilation, ce que `rustc` et `wild` lisent (`measure: reading rustc…`, `measure: reading toolchain…`). Lire l'exécutable `rustc` (82,7 Mo) prend 16,9 s avec KVM et 84,8 s sans, 43 % de `rustc bonjour.rs` (39,6 s et 198,0 s) ; lire `rustc`, `wild` et la `std` de la cible (205 Mo) prend 40,8 s et 202,7 s, autant que toute la compilation (4,9 Mo/s avec KVM, 1,0 Mo/s sans). Ce qu'images partagées en lecture seule feraient gagner est écrit dans les exigences amont (« A1 mesurée »). Le scénario `rustc-silex` exige la mesure.
+- **Jalon 5.2 fermé** : bilan preuve par preuve dans son plan ; `hello-repro` reporté au jalon 5.7, `rustc-ui-smoke` au jalon 5.6, `rustc-quota` au shell ; cible de temps (< 1 s) non tenue faute d'A1.
+- README à jour.
+
 ## 0.11.1 — 2026-12-17 · « La cible du service en CI »
 
 - La CI de 0.11.0 échouait à l'étape du service de la chaîne : `error[E0463]: can't find crate for core`, la cible `x86_64-unknown-none` de `pyrite-toolchaind` n'étant pas installée (elle l'était sur la machine de développement). `rust-toolchain.toml` la liste désormais (`targets`), et `rustup toolchain install` de la CI la pose. Échec reproduit avec un `RUSTUP_HOME` neuf, puis porte complète verte dans ce même environnement neuf (chaîne épinglée et nightly de Miri installées comme en CI).

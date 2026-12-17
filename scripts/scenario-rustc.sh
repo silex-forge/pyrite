@@ -106,6 +106,7 @@ source: /bonjour.rs written
 rustc: exit 0
 executable: /bonjour, ELF position-independent x86-64,
 run: /bonjour said "bonjour", exit 0
+measure: reading toolchain took
 bye
 !FAILED
 LINES

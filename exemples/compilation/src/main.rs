@@ -16,6 +16,11 @@
 //! - `run: /bonjour said "bonjour", exit 0` : l'exécutable, lu sur le
 //!   volume d'Ardoise et lancé par `std::process::Command`, a écrit
 //!   `bonjour` ;
+//! - `measure: reading rustc took <n> ms (<b> bytes)` et `measure:
+//!   reading toolchain took <n> ms (<b> bytes, <k> files)` : ce que coûte
+//!   la lecture, par `std::fs`, de `rustc`, de `wild` et de la `std` de la
+//!   cible (ce qu'éviteraient des images partagées en lecture seule,
+//!   demande amont A1) ;
 //!
 //! puis `bye` et la fin avec 0. Tout écart finit avec 1, la raison au
 //! journal (et la sortie de `rustc`).
@@ -133,5 +138,29 @@ fn run() -> Result<(), String> {
         Some(0) if said == "bonjour\n" => println!("run: /bonjour said \"bonjour\", exit 0"),
         other => return Err(format!("run: {said:?}, {other:?} ({:?})", ran.status)),
     }
+
+    measure_reading()
+}
+
+/// Mesure la lecture de ce que `rustc` et `wild` lisent : `rustc`, `wild`
+/// et chaque fichier de la `std` de la cible.
+fn measure_reading() -> Result<(), String> {
+    let start = std::time::Instant::now();
+    let rustc = step("read rustc", fs::read(RUSTC))?.len();
+    println!(
+        "measure: reading rustc took {} ms ({rustc} bytes)",
+        start.elapsed().as_millis()
+    );
+    let mut bytes = rustc + step("read wild", fs::read(LINKER))?.len();
+    let mut files = 2;
+    for entry in step("read_dir toolchain", fs::read_dir(LIBS))? {
+        let path = step("toolchain entry", entry)?.path();
+        bytes += step("read library", fs::read(&path))?.len();
+        files += 1;
+    }
+    println!(
+        "measure: reading toolchain took {} ms ({bytes} bytes, {files} files)",
+        start.elapsed().as_millis()
+    );
     Ok(())
 }

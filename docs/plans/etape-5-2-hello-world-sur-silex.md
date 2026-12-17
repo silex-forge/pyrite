@@ -16,6 +16,24 @@ sans KVM : 38 à 39 s et 194 s, chaque `rustc` lisant ses 80 Mio et les `rmeta`
 faute d'A1). `wild` hérite de `rustc` l'espace de noms (`/toolchain` et
 la racine). Conception de l'étape 5, 11.4.
 
+**Jalon fermé (0.11.2)** — bilan, preuve par preuve :
+
+| Preuve | État |
+|---|---|
+| `hello-on-silex` | **livrée** en 0.11.0, sous une autre forme : pas de shell dans Pyrite, c'est `exemples/compilation` (scénario `rustc-silex`) qui lance `rustc` puis `/bonjour` ; le message est `bonjour`. **Cible de temps non tenue** : 38 à 40 s avec KVM au lieu de < 1 s ; la lecture des fichiers de la chaîne par messages de 256 octets en prend l'essentiel (mesure dans [`exigences-amont.md`](../exigences-amont.md), A1) |
+| `hello-repro` | **reportée au jalon 5.7** (reproductibilité) : il faut sur l'hôte un `rustc` avec Cranelift pour Silex aux mêmes options ; la chaîne de l'hôte ne construit que LLVM |
+| `rustc-ui-smoke` | **reportée au jalon 5.6** (Silex construit Silex), où la suite `tests/ui` tournera par `x.py` sous Silex |
+| `rustc-quota` | **reportée au shell** (message localisé) ; le quota est déjà réglable (`CommandExt::quota`, `SILEX_CHILD_QUOTA` depuis 0.11.0) |
+
+Tâches : 1 (`/toolchain`, volume Ardoise en lecture seule, 189 Mio, au
+lieu de `/system/toolchain`, faute de `/system`), 2 (`-C
+linker=/toolchain/bin/wild`, passé par le programme, la cible gardant
+`rust-lld` sur l'hôte ; lien d'un `bonjour` par `wild` sur l'hôte),
+3 (`wild` sans `mmap`, lecture en tampon ; parallélisme non borné à
+part : `rayon` prend `available_parallelism`) et 4 (`rustc` lance
+`wild`, espace de noms hérité) sont faites ; 5 et 6 sont reportées
+comme ci-dessus.
+
 **Preuves**
 
 | Scénario | Critère |

@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.11.1 — bonjour, compilé sous Silex.** Un programme Rust
+**État : 0.11.2 — bonjour, compilé sous Silex.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -71,7 +71,10 @@ Silex** : `rustc -C linker=/toolchain/bin/wild -o /bonjour /bonjour.rs`
 lance à son tour l'éditeur de liens `wild` (`toolchain/wild` : la crate
 `libwild` avec un système de fichiers `std::fs`), qui écrit l'exécutable
 sur le volume d'Ardoise ; `std::process::Command::new("/bonjour")` le
-lance et il écrit `bonjour`. Compiler et lier prend 38 à 39 s avec KVM, 194 s sans.
+lance et il écrit `bonjour`. Compiler et lier prend 38 à 40 s avec KVM, 194 à 198 s sans : lire
+`rustc` et la `std` de la cible au service de la chaîne en prend
+l'essentiel (mesure dans les [exigences amont](docs/exigences-amont.md),
+A1).
 
 ## Construire et essayer
 
@@ -186,7 +189,7 @@ accorde au lanceur d'essais un journal de 8 Kio/s (A23).
 | [4.4](docs/plans/etape-4-4-processus-tuyaux-os-silex.md) | 0.5.0 | processus, tuyaux, `std::os::silex` (livré ; journal et fichiers transmis à l'enfant depuis 0.5.1 ; espace de noms depuis 0.10.0) |
 | [4.5](docs/plans/etape-4-5-tests-crates-ordinaires.md) | 0.6.0, 0.6.1 | exécuteur de tests, tests de `std`, crates ordinaires (livré : `coretests`, `alloctests`, essais d'intégration de `std`, `memchr`, `hashbrown`, `regex`, `serde_json`… ; essais unitaires de `std` avec `x.py` depuis 0.7.0) |
 | [5.1](docs/plans/etape-5-1-rustc-construit-sur-l-hote.md) | 0.7.0, 0.8.0, 0.10.0, suite | `rustc` pour Silex construit sur l'hôte ; décisions mesurées (0.7.0 : la chaîne croisée par `x.py`, livré ; 0.8.0 : `rustc` statique avec Cranelift qui tourne sur Silex, livré ; 0.10.0 : `rustc` compile en objet sous Silex, `/toolchain` monté, livré ; 0.11.0 : `wild` lie sous Silex les programmes de l'espace utilisateur, livré ; `wild` pour le noyau, `silex-pe`, rapport à suivre) |
-| [5.2](docs/plans/etape-5-2-hello-world-sur-silex.md) | 0.11.0 | « hello world » compilé sur Silex (livré : `bonjour` compilé, lié et lancé sous Silex ; macros procédurales à suivre) |
+| [5.2](docs/plans/etape-5-2-hello-world-sur-silex.md) | 0.11.0 | « hello world » compilé sur Silex (livré : `bonjour` compilé, lié et lancé sous Silex ; fermé en 0.11.2, reproductibilité et essais `tests/ui` reportés à 5.7 et 5.6) |
 | [5.3](docs/plans/etape-5-3-macros-assembleur-edit.md) | 0.9.0 | macros procédurales en processus, assembleur, éditeur `edit` |
 | [5.4](docs/plans/etape-5-4-sbuild-premier-crate-du-noyau.md) | 0.10.0 | `sbuild` ; premier crate `no_std` du noyau construit sur Silex |
 | [5.5](docs/plans/etape-5-5-xtask-espace-utilisateur.md) | 0.11.0 | `xtask` sur Silex ; tout l'espace utilisateur |
