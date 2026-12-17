@@ -1,0 +1,76 @@
+--- a/src/args/elf.rs
++++ b/src/args/elf.rs
+@@ -119,6 +119,10 @@
+     pub(crate) z_isa: Option<NonZeroU32>,
+     pub(crate) z_stack_size: Option<NonZeroU64>,
+     pub(crate) z_pack_relative_relocs: bool,
++    /// `-z separate-loadable-segments` : chaque segment chargé commence à
++    /// une page, en mémoire comme dans le fichier (le chargeur de Silex
++    /// l'exige).
++    pub(crate) z_separate_loadable_segments: bool,
+     pub(crate) max_page_size: Option<Alignment>,
+     pub(crate) trace: bool,
+     pack_dyn_relocs: PackDynRelocs,
+@@ -333,6 +337,7 @@
+             z_stack_size: None,
+             z_isa: None,
+             z_pack_relative_relocs: false,
++            z_separate_loadable_segments: false,
+             max_page_size: None,
+             auxiliary: Vec::new(),
+             rpath_set: Default::default(),
+@@ -646,6 +651,14 @@
+         })
+         .sub_option("lazy", "Use lazy binding (default)", |_, _| Ok(()))
+         .sub_option(
++            "separate-loadable-segments",
++            "Start each loadable segment on its own page, in memory and in the file",
++            |args, _| {
++                args.z_separate_loadable_segments = true;
++                Ok(())
++            },
++        )
++        .sub_option(
+             "interpose",
+             "Mark object to interpose all DSOs but executable",
+             |args, _| {
+@@ -2019,6 +2032,10 @@
+         !self.exclude_libs.should_exclude(lib_name)
+     }
+ 
++    fn separate_loadable_segments(&self) -> bool {
++        self.z_separate_loadable_segments
++    }
++
+     fn loadable_segment_alignment(&self) -> Alignment {
+         if self.nmagic {
+             return Alignment { exponent: 0 };
+--- a/src/layout.rs
++++ b/src/layout.rs
+@@ -5344,6 +5344,11 @@
+                             &mut file_offset,
+                             &mut lma_offset,
+                         );
++                        if args.separate_loadable_segments() {
++                            file_offset = segment_alignment.align_up_usize(file_offset);
++                            mem_offset = segment_alignment.align_up(mem_offset);
++                            lma_offset = segment_alignment.align_up(lma_offset);
++                        }
+                     }
+                 }
+             }
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1546,6 +1546,12 @@
+ 
+     fn loadable_segment_alignment(&self) -> Alignment;
+ 
++    /// Each loadable segment starts on a page boundary, in memory and in the file
++    /// (`-z separate-loadable-segments`).
++    fn separate_loadable_segments(&self) -> bool {
++        false
++    }
++
+     fn should_merge_sections(&self) -> bool;
+ 
+     fn dependency_file(&self) -> Option<&Path> {

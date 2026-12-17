@@ -9,14 +9,20 @@
 //! - `source: /bonjour.rs written` : le programme à compiler, écrit sur le
 //!   volume d'Ardoise ;
 //! - `rustc: exit 0` : `/toolchain/bin/rustc`, lancé par
-//!   `std::process::Command`, a compilé `/bonjour.rs` en objet ;
+//!   `std::process::Command`, a compilé `/bonjour.rs` et l'a lié par
+//!   `/toolchain/bin/wild` (que `rustc` lance à son tour) ;
 //! - `measure: rustc ran in <n> ms` (lecture de `rustc` comprise) ;
-//! - `object: /bonjour.o, ELF relocatable x86-64, <n> bytes, main defined` ;
+//! - `executable: /bonjour, ELF position-independent x86-64, <n> bytes` ;
+//! - `run: /bonjour said "bonjour", exit 0` : l'exécutable, lu sur le
+//!   volume d'Ardoise et lancé par `std::process::Command`, a écrit
+//!   `bonjour` ;
 //!
 //! puis `bye` et la fin avec 0. Tout écart finit avec 1, la raison au
 //! journal (et la sortie de `rustc`).
 //!
-//! Argument : le quota de `rustc` en octets (défaut 384 Mio).
+//! Arguments : le quota de `rustc` en octets (défaut 384 Mio), puis celui
+//! de l'éditeur de liens (défaut 128 Mio), que `rustc` lui donne par
+//! `SILEX_CHILD_QUOTA`.
 
 use std::fs;
 use std::os::silex::process::CommandExt;
@@ -28,10 +34,14 @@ const SOURCE: &str = "fn main() {\n    println!(\"bonjour\");\n}\n";
 /// `rustc`, lu au service de la chaîne.
 const RUSTC: &str = "/toolchain/bin/rustc";
 
+/// L'éditeur de liens, lu au service de la chaîne.
+const LINKER: &str = "/toolchain/bin/wild";
+
 /// Où `rustc` trouve la `std` de la cible.
 const LIBS: &str = "/toolchain/lib/rustlib/x86_64-unknown-silex/lib";
 
 const RUSTC_QUOTA: u64 = 384 << 20;
+const LINKER_QUOTA: u64 = 128 << 20;
 
 fn main() -> ExitCode {
     match run() {
@@ -51,10 +61,13 @@ fn step<T>(what: &str, result: std::io::Result<T>) -> Result<T, String> {
 }
 
 fn run() -> Result<(), String> {
-    let quota = std::env::args()
-        .nth(1)
-        .and_then(|q| q.parse().ok())
-        .unwrap_or(RUSTC_QUOTA);
+    let quota = |n: usize, default: u64| {
+        std::env::args()
+            .nth(n)
+            .and_then(|q| q.parse().ok())
+            .unwrap_or(default)
+    };
+    let (rustc_quota, linker_quota) = (quota(1, RUSTC_QUOTA), quota(2, LINKER_QUOTA));
 
     let libstd = step("read_dir toolchain", fs::read_dir(LIBS))?
         .filter_map(Result::ok)
@@ -82,16 +95,10 @@ fn run() -> Result<(), String> {
     let output = step(
         "rustc",
         Command::new(RUSTC)
-            .args([
-                "--edition",
-                "2024",
-                "--emit",
-                "obj",
-                "-o",
-                "/bonjour.o",
-                "/bonjour.rs",
-            ])
-            .quota(quota)
+            .args(["--edition", "2024", "-C", &format!("linker={LINKER}")])
+            .args(["-o", "/bonjour", "/bonjour.rs"])
+            .env("SILEX_CHILD_QUOTA", linker_quota.to_string())
+            .quota(rustc_quota)
             .output(),
     )?;
     for line in String::from_utf8_lossy(&output.stderr).lines() {
@@ -105,19 +112,26 @@ fn run() -> Result<(), String> {
         other => return Err(format!("rustc: {other:?} ({:?})", output.status)),
     }
 
-    let object = step("read object", fs::read("/bonjour.o"))?;
-    let elf = object.get(..4) == Some(b"\x7fELF");
-    let relocatable = object.get(16..18) == Some(&[1, 0]);
-    let x86_64 = object.get(18..20) == Some(&[62, 0]);
-    let main = object.windows(5).any(|w| w == b"main\0");
-    if !(elf && relocatable && x86_64 && main) {
-        return Err(format!(
-            "object: elf {elf}, relocatable {relocatable}, x86-64 {x86_64}, main {main}"
-        ));
+    let program = step("read executable", fs::read("/bonjour"))?;
+    let elf = program.get(..4) == Some(b"\x7fELF");
+    let pie = program.get(16..18) == Some(&[3, 0]);
+    let x86_64 = program.get(18..20) == Some(&[62, 0]);
+    if !(elf && pie && x86_64) {
+        return Err(format!("executable: elf {elf}, pie {pie}, x86-64 {x86_64}"));
     }
     println!(
-        "object: /bonjour.o, ELF relocatable x86-64, {} bytes, main defined",
-        object.len()
+        "executable: /bonjour, ELF position-independent x86-64, {} bytes",
+        program.len()
     );
+
+    let ran = step("run /bonjour", Command::new("/bonjour").output())?;
+    let said = String::from_utf8_lossy(&ran.stdout);
+    for line in String::from_utf8_lossy(&ran.stderr).lines() {
+        println!("bonjour: {line}");
+    }
+    match ran.status.code() {
+        Some(0) if said == "bonjour\n" => println!("run: /bonjour said \"bonjour\", exit 0"),
+        other => return Err(format!("run: {said:?}, {other:?} ({:?})", ran.status)),
+    }
     Ok(())
 }

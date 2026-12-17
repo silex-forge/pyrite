@@ -1,0 +1,75 @@
+diff --git a/std/src/sys/process/silex.rs b/std/src/sys/process/silex.rs
+index c751c46..9bc009e 100644
+--- a/std/src/sys/process/silex.rs
++++ b/std/src/sys/process/silex.rs
+@@ -13,8 +13,11 @@
+ //!   lui permet de transmettre et qu'il peut donner (droit `DUPLICATE`),
+ //!   puis celles de `CommandExt::mount` ; aucun s'il n'y en a pas (bloc de
+ //!   lancement de version 1).
+-//! - Son quota (16 Mio par défaut, `CommandExt::quota`) est pris sur
+-//!   celui du parent et lui revient à sa fin.
++//! - Son quota (`CommandExt::quota` ; sinon la variable d'environnement
++//!   `SILEX_CHILD_QUOTA` du parent, en octets ; sinon 16 Mio) est pris sur
++//!   celui du parent et lui revient à sa fin. Un programme qui en lance
++//!   d'autres sans le savoir (`rustc` et son éditeur de liens) les dote
++//!   ainsi par son environnement.
+ //! - `Stdio::inherit()` : l'enfant écrit au journal du parent si le
+ //!   parent peut le lui donner (droit `DUPLICATE`, que `init` ne donne pas
+ //!   aujourd'hui) ; sinon, ou si la sortie du parent est elle-même un
+@@ -41,6 +44,19 @@ use silex_rt_std::sys::{PipeEnd, Stream};
+ /// Quota d'un enfant par défaut.
+ pub const DEFAULT_QUOTA_BYTES: u64 = 16 << 20;
+ 
++/// La variable d'environnement qui change le quota par défaut d'un enfant
++/// (en octets).
++const CHILD_QUOTA_VAR: &str = "SILEX_CHILD_QUOTA";
++
++/// Le quota d'un enfant sans `CommandExt::quota` : `SILEX_CHILD_QUOTA` s'il
++/// est un nombre, sinon [`DEFAULT_QUOTA_BYTES`].
++fn default_quota() -> u64 {
++    crate::env::var(CHILD_QUOTA_VAR)
++        .ok()
++        .and_then(|bytes| bytes.trim().parse().ok())
++        .unwrap_or(DEFAULT_QUOTA_BYTES)
++}
++
+ const PAGE: u64 = 4096;
+ 
+ /// Droits (`basalte_abi::Rights`) donnés sur un bout de tuyau.
+@@ -75,7 +91,8 @@ pub struct Command {
+     /// Entrées de l'espace de noms ajoutées par `CommandExt::mount` (le
+     /// nom de `ExtraGrant` est le préfixe).
+     mounts: Vec<ExtraGrant>,
+-    quota: u64,
++    /// `None` : [`default_quota`] au lancement.
++    quota: Option<u64>,
+ }
+ 
+ #[derive(Debug)]
+@@ -187,7 +204,7 @@ impl Command {
+             stderr: None,
+             grants: Vec::new(),
+             mounts: Vec::new(),
+-            quota: DEFAULT_QUOTA_BYTES,
++            quota: None,
+         }
+     }
+ 
+@@ -225,7 +242,7 @@ impl Command {
+     }
+ 
+     pub fn quota(&mut self, bytes: u64) {
+-        self.quota = bytes;
++        self.quota = Some(bytes);
+     }
+ 
+     pub fn get_program(&self) -> &OsStr {
+@@ -335,7 +352,7 @@ impl Command {
+             cwd,
+             grants: &grants,
+             mounts: &mounts,
+-            quota_pages: self.quota.div_ceil(PAGE),
++            quota_pages: self.quota.unwrap_or_else(default_quota).div_ceil(PAGE),
+         };
+         let spawned = {
+             let _guard = SPAWNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

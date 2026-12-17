@@ -83,11 +83,19 @@ CARGO_TARGET_DIR="$root/target/pyrite-services" \
     cargo clippy --manifest-path services/pyrite-toolchaind/Cargo.toml --locked --release \
     --target x86_64-unknown-none -- -D warnings
 
+step "éditeur de liens (toolchain/wild, hôte : format, clippy, essais)"
+scripts/crates.sh >/dev/null
+cargo fmt --manifest-path toolchain/wild/Cargo.toml --check
+CARGO_TARGET_DIR="$root/target/wild-hote" \
+    cargo clippy --manifest-path toolchain/wild/Cargo.toml --locked --all-targets -- -D warnings
+CARGO_TARGET_DIR="$root/target/wild-hote" \
+    cargo test --manifest-path toolchain/wild/Cargo.toml --locked -q
+
 step "cible"
 scripts/cible.sh
 
 step "std et exemples pour la cible"
-for example in exemples/*/; do
+for example in exemples/*/ toolchain/wild; do
     scripts/std.sh "$example"
 done
 scripts/conformes.sh

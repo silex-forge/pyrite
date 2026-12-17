@@ -17,11 +17,14 @@
 # lue sous `/toolchain` (service `pyrite-toolchaind`, lecture seule,
 # écriture refusée), `/bonjour.rs` écrit sur le volume d'Ardoise,
 # `/toolchain/bin/rustc` lancé par `std::process::Command` (l'exécutable lu
-# au service de la chaîne), qui en fait l'objet `/bonjour.o`
-# (ELF relocatable x86-64 qui définit `main`).
+# au service de la chaîne), qui le compile et le lie par
+# `/toolchain/bin/wild` (lancé par `rustc`) en `/bonjour` (ELF indépendant
+# de la position, x86-64) ; `/bonjour`, lancé par `std::process::Command`,
+# écrit `bonjour`.
 #
-# La machine a 768 Mio, le lanceur 480 Mio, `rustc` 384 Mio (l'exécutable
-# fait 80 Mio, l'image de démarrage le porte).
+# Les trois premières machines ont 768 Mio, le lanceur 480 Mio, `rustc`
+# 384 Mio (l'exécutable fait 80 Mio, l'image de démarrage le porte) ; la
+# compilation 1,5 Gio, `rustc` 640 Mio, `wild` 128 Mio.
 #
 # Usage : scripts/scenario-rustc.sh [--sans-kvm]
 set -euo pipefail
@@ -101,7 +104,8 @@ run 0 $((640 << 20)) <<'LINES'
 toolchain: libstd found, read-only
 source: /bonjour.rs written
 rustc: exit 0
-object: /bonjour.o, ELF relocatable x86-64,
+executable: /bonjour, ELF position-independent x86-64,
+run: /bonjour said "bonjour", exit 0
 bye
 !FAILED
 LINES

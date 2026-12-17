@@ -441,8 +441,49 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   `main`. Avec et sans KVM. Rouge vu d'abord : le `rustc` de 0.9.0, dont
   la `std` ignorait l'espace de noms, ne trouvait pas `std`
   (`E0463`).
-- **Pas encore** : l'éditeur de liens sur Silex (`wild`), l'exécutable,
-  le lancer — la version suivante.
+- **Ensuite** (11.4) : l'éditeur de liens sur Silex, l'exécutable, le
+  lancer.
+
+### 11.4 Lier et lancer sous Silex : `wild` (0.11.0)
+
+- **Le choix : `wild`**, comme prévu (section 3), par sa bibliothèque
+  `libwild` 0.10.0 (crates.io, MIT OR Apache-2.0) **sans réécriture** :
+  `toolchain/wild` n'apporte que le programme d'entrée et un système de
+  fichiers fait de `std::fs` (trait `libwild::FileSystem`, prévu par
+  `wild` pour wasm) : chaque entrée est lue en entier (Silex ne projette
+  pas un fichier, `mmap`), la sortie est remplie en mémoire et écrite
+  d'un coup à la fin. Plus petit chemin sûr : écrire un éditeur de liens
+  pour la seule forme de `x86_64-unknown-silex` (`static-pie`) aurait
+  été plus de code à prouver ; `wild` lit déjà les options que `rustc`
+  passe à `ld.lld` (`-flavor gnu` compris).
+- **Deux correctifs, hors du compilateur** :
+  - `libwild` ne connaissait pas `-z separate-loadable-segments` (que la
+    cible passe) : il le signalait et posait les segments au décalage
+    près ; le chargeur de Basalte refuse alors l'exécutable (« segment
+    address not page aligned », vu à `xtask image`). Correctif
+    `toolchain/crates/libwild-0.10.0-silex.patch` (`essais/crates-corrigees.txt`) :
+    chaque segment chargé commence à une page, dans le fichier comme en
+    mémoire. `getrandom` 0.4 prend la copie corrigée déjà utilisée par
+    les essais.
+  - `rustc` lance l'éditeur de liens par `std::process::Command`, sans
+    `CommandExt::quota` : 16 Mio, trop peu pour `wild` (vu : `out of
+    memory` à la lecture de `libcompiler_builtins`). Correctif de
+    `library/` 0019 : sans `quota`, la `std` prend la variable
+    d'environnement `SILEX_CHILD_QUOTA` (octets) du parent, sinon
+    16 Mio ; le programme qui lance `rustc` la lui donne.
+- **`/toolchain/bin/wild`** est construit pour Silex par la voie légère
+  (`scripts/std.sh toolchain/wild`) et mis au volume de la chaîne ;
+  `rustc -C linker=/toolchain/bin/wild` le lance, avec l'espace de noms
+  qu'il a reçu.
+- **Preuve** (scénario `rustc-silex`, fin) : `exemples/compilation`
+  lance `rustc --edition 2024 -C linker=/toolchain/bin/wild -o /bonjour
+  /bonjour.rs` (quota de 640 Mio, `wild` 128 Mio), vérifie l'exécutable
+  (ELF indépendant de la position, x86-64), le lance par
+  `std::process::Command::new("/bonjour")` (lu sur le volume d'Ardoise)
+  et lit `bonjour` sur sa sortie : compiler et lier prend 38 à 39 s avec KVM,
+  194 s sans (dont la lecture de `rustc` et des `rmeta`, 11.3). Rouge vu d'abord : `wild`
+  manquait de mémoire avant 0019. Sur l'hôte, un `bonjour` pour Silex lié
+  par le même `wild` démarre sous QEMU.
 
 ## 12. Laissé aux plans
 

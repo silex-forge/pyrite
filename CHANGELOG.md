@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0 — 2026-12-17 · « Bonjour, compilé sous Silex »
+
+Le premier programme compilé, lié et lancé sous Silex : `rustc bonjour.rs` produit un exécutable sur le volume d'Ardoise, qui écrit `bonjour`.
+
+- **Éditeur de liens `wild` sur Silex** (`toolchain/wild`) : la crate `libwild` 0.10.0 (crates.io, MIT OR Apache-2.0) avec un système de fichiers fait de `std::fs` (entrées lues en entier, Silex ne projetant pas de fichier ; sortie remplie en mémoire, écrite à la fin), trois essais sur l'hôte. Construit pour la cible par la voie légère et mis au volume de la chaîne : `/toolchain/bin/wild`. Choix écrit dans la conception de l'étape 5 (11.4).
+- **`libwild` corrigé** (`toolchain/crates/libwild-0.10.0-silex.patch`, `essais/crates-corrigees.txt`) : `-z separate-loadable-segments`, que la cible passe, est pris en charge (chaque segment chargé commence à une page, dans le fichier comme en mémoire) ; sans lui, le chargeur de Basalte refusait l'exécutable (« segment address not page aligned »). `getrandom` 0.4 prend la copie corrigée des essais.
+- **Quota de l'éditeur de liens** : sans `CommandExt::quota`, la `std` prend la variable d'environnement `SILEX_CHILD_QUOTA` (octets) du parent, sinon 16 Mio (correctif de `library/` 0019) ; `rustc`, qui lance l'éditeur de liens sans quota, le dote ainsi. Rouge vu d'abord : `wild` lancé par `rustc` manquait de mémoire (`out of memory` à la lecture de `libcompiler_builtins`). `rustc` pour Silex reconstruit avec.
+- **Scénario `rustc-silex`** : `exemples/compilation` lance `rustc --edition 2024 -C linker=/toolchain/bin/wild -o /bonjour /bonjour.rs` (640 Mio, `wild` 128 Mio), vérifie l'exécutable (ELF indépendant de la position, x86-64), le lance par `std::process::Command::new("/bonjour")` et lit `bonjour` : 38 à 39 s avec KVM, 194 s sans. Sur l'hôte, un `bonjour` pour Silex lié par le même `wild` démarre sous QEMU.
+- Porte : format, clippy et essais de `toolchain/wild` sur l'hôte, construction pour la cible.
+- NOTICE (licences de `libwild` et de ses dépendances), conception (étape 4 : 9.2 ; étape 5 : 11.4), plan 5.1, README à jour.
+
 ## 0.10.0 — 2026-12-17 · « Compiler sous Silex »
 
 `rustc` compile un programme sous Silex : `bonjour.rs`, écrit sur le volume d'Ardoise, devient un objet.

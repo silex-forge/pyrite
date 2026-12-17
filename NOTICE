@@ -32,5 +32,15 @@ Silex), comparée à celui-ci par ses essais.
 `pyrite-banc`, outil de l'hôte, dépend de `gres-banc` (dépôt Grès,
 MIT OR Apache-2.0, les auteurs de Silex), pris à son tag publié.
 
-Les autres projets tiers cités (rustc_codegen_cranelift, wild, Motor
-OS…) le sont par référence, sans copie de leur code.
+L'éditeur de liens de Silex (`toolchain/wild`) est fait de la crate
+`libwild` (0.10.0, MIT OR Apache-2.0, les auteurs de wild,
+https://github.com/wild-linker/wild) et de ses dépendances, prises sur
+crates.io à la version de `toolchain/wild/Cargo.lock`, non copiées dans
+ce dépôt ; le correctif `toolchain/crates/libwild-0.10.0-silex.patch`
+en reproduit des extraits, sous la même licence.
+Ses 126 dépendances sont sous licences permissives (MIT, Apache-2.0,
+Zlib, BSD, Unlicense, CC0, BSL-1.0, Unicode-3.0), sauf `colored`
+(MPL-2.0, utilisée sans modification, ses sources sur crates.io).
+
+Les autres projets tiers cités (rustc_codegen_cranelift, Motor OS…) le
+sont par référence, sans copie de leur code.

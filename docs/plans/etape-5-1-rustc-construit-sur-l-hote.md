@@ -29,6 +29,16 @@ le volume d'Ardoise devient `/bonjour.o` (conception de l'étape 5,
 11.3). L'éditeur de liens (`wild`, tâche 4) et le lancement de
 l'exécutable (jalon 5.2) viennent ensuite.
 
+**État (0.11.0)** : premier « bonjour » compilé, lié et lancé sous
+Silex — `wild` (tâche 4, en partie : `libwild` 0.10.0 avec un système de
+fichiers `std::fs`, pour les exécutables de l'espace utilisateur ; le
+script `linker.ld` du noyau et la comparaison à LLD restent) est
+`/toolchain/bin/wild` ; `rustc -C linker=/toolchain/bin/wild` donne
+`/bonjour`, que `std::process::Command` lance et qui écrit `bonjour`
+(conception de l'étape 5, 11.4 ; c'est aussi la preuve du jalon 5.2,
+macros procédurales mises à part). Restent `clif-kernel`, `silex-pe` et
+le rapport.
+
 0. Chaîne croisée par `x.py` sur l'hôte : archive de sources 1.96.0
    vérifiée, correctifs du compilateur (`toolchain/compilateur/` : cible
    intégrée, `bootstrap`, `rustdoc`) et de `library/`

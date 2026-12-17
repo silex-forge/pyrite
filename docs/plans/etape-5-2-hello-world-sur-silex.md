@@ -9,6 +9,13 @@ enfants selon la règle Q4.
 **Prérequis amont** : A1 (images partagées en lecture seule, sans quoi
 chaque `rustc` copie ~100 Mio), A4 (héritage d'espace de noms), 4.5 livré.
 
+**État (0.11.0)** : livré sans A1 — `rustc -C linker=/toolchain/bin/wild`
+compile et lie `/bonjour.rs` sous Silex, `/bonjour` lancé par
+`std::process::Command` écrit `bonjour` (scénario `rustc-silex`, avec et
+sans KVM : 38 à 39 s et 194 s, chaque `rustc` lisant ses 80 Mio et les `rmeta`
+faute d'A1). `wild` hérite de `rustc` l'espace de noms (`/toolchain` et
+la racine). Conception de l'étape 5, 11.4.
+
 **Preuves**
 
 | Scénario | Critère |

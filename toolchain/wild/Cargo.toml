@@ -1,0 +1,31 @@
+[package]
+name = "silex-wild"
+description = "L'éditeur de liens wild (libwild) pour Silex : fichiers lus et écrits par std::fs, sans projection en mémoire, construit pour x86_64-unknown-silex"
+version = "0.11.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "wild"
+path = "src/main.rs"
+
+[dependencies]
+# Sans zstd (code C) : la compression des sections de débogage par zstd
+# n'est pas prise en charge sous Silex.
+libwild = { version = "=0.10.0", default-features = false }
+
+# Hors de l'espace de travail de Pyrite : construit pour la cible par
+# scripts/std.sh, essayé sur l'hôte par scripts/porte.sh.
+[workspace]
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
+
+# Copies corrigées de Pyrite (essais/crates-corrigees.txt, posées par
+# scripts/crates.sh) : getrandom prend `rdrand` sous Silex, comme la `std`
+# de Silex ; libwild connaît `-z separate-loadable-segments`.
+[patch.crates-io]
+getrandom_0_4_3 = { package = "getrandom", path = "../../target/crates/corrigees/getrandom-0.4.3" }
+libwild = { path = "../../target/crates/corrigees/libwild-0.10.0" }
