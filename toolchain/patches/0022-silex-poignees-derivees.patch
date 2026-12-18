@@ -1,0 +1,90 @@
+diff -ruN a/std/src/os/silex.rs b/std/src/os/silex.rs
+--- a/std/src/os/silex.rs
++++ b/std/src/os/silex.rs
+@@ -69,6 +69,52 @@
+ }
+ 
+ #[stable(feature = "silex_ext", since = "1.96.0")]
++pub mod fs {
++    //! Poignées de fichiers à donner : un dossier, et rien d'autre.
++
++    use super::io::{AsRawHandle, RawHandle};
++    use crate::io;
++    use crate::path::Path;
++
++    /// Une poignée du noyau vers le service de fichiers, bornée à un
++    /// dossier et à ce qu'il contient. À monter chez un enfant
++    /// (`CommandExt::mount`, droit `SEND`). À sa fin, elle est rendue au
++    /// service, qui la révoque avec ses copies : l'enfant qui la tient
++    /// encore n'y voit plus rien.
++    #[stable(feature = "silex_ext", since = "1.96.0")]
++    #[derive(Debug)]
++    pub struct Derived(RawHandle);
++
++    #[stable(feature = "silex_ext", since = "1.96.0")]
++    impl AsRawHandle for Derived {
++        fn as_raw_handle(&self) -> RawHandle {
++            self.0
++        }
++    }
++
++    #[stable(feature = "silex_ext", since = "1.96.0")]
++    impl Drop for Derived {
++        fn drop(&mut self) {
++            crate::sys::fs::release_derived(self.0);
++        }
++    }
++
++    /// Une poignée neuve bornée au dossier `path` (relatif : depuis le
++    /// dossier courant), en écriture seulement si `write` et si ce
++    /// processus peut y écrire ; dérivée par le service qui sert `path`.
++    ///
++    /// # Errors
++    ///
++    /// `PermissionDenied` (écriture demandée sans l'avoir),
++    /// `NotADirectory`, `NotFound`, `Unsupported` (service qui ne dérive
++    /// pas, ou aucun service).
++    #[stable(feature = "silex_ext", since = "1.96.0")]
++    pub fn derive<P: AsRef<Path>>(path: P, write: bool) -> io::Result<Derived> {
++        crate::sys::fs::derive(path.as_ref(), write).map(Derived)
++    }
++}
++
++#[stable(feature = "silex_ext", since = "1.96.0")]
+ pub mod env {
+     //! Le bloc de lancement.
+ 
+diff -ruN a/std/src/sys/fs/mod.rs b/std/src/sys/fs/mod.rs
+--- a/std/src/sys/fs/mod.rs
++++ b/std/src/sys/fs/mod.rs
+@@ -66,6 +66,8 @@
+     Dir, DirBuilder, DirEntry, File, FileAttr, FilePermissions, FileTimes, FileType, OpenOptions,
+     ReadDir,
+ };
++#[cfg(target_os = "silex")]
++pub use imp::{derive, release_derived};
+ 
+ pub fn read_dir(path: &Path) -> io::Result<ReadDir> {
+     // FIXME: use with_native_path on all platforms
+diff -ruN a/std/src/sys/fs/silex.rs b/std/src/sys/fs/silex.rs
+--- a/std/src/sys/fs/silex.rs
++++ b/std/src/sys/fs/silex.rs
+@@ -91,6 +91,18 @@
+     crate::borrow::Cow::Owned(cwd.join(path).into_os_string().into_encoded_bytes())
+ }
+ 
++/// Une poignée du noyau neuve, bornée au dossier `path` (en écriture si
++/// `write`), dérivée du service qui le sert (`std::os::silex::fs::derive`).
++pub fn derive(path: &Path, write: bool) -> io::Result<u64> {
++    silex_rt_std::sys::derive(&path_bytes(path), write).map_err(error)
++}
++
++/// Rend la poignée dérivée `handle` de ce processus (le service la
++/// révoque, copies comprises) et la ferme.
++pub fn release_derived(handle: u64) {
++    silex_rt_std::sys::release_derived(handle);
++}
++
+ /// Ferme `handle`, sans rien en rendre (fin d'un `File` ou d'un
+ /// `ReadDir`) : une poignée que le service ne connaît plus est déjà fermée.
+ fn close(endpoint: u64, handle: Handle) {

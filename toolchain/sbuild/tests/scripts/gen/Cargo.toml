@@ -1,0 +1,13 @@
+[package]
+name = "scripts-gen"
+version.workspace = true
+edition.workspace = true
+build = "build.rs"
+links = "gen"
+
+[dependencies]
+cfg-if = "1.0.0"
+scripts-outil = { path = "../outil" }
+
+[build-dependencies]
+scripts-outil = { path = "../outil", features = ["hote"] }

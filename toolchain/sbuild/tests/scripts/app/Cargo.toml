@@ -1,0 +1,11 @@
+[package]
+name = "scripts-app"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["double"]
+double = []
+
+[dependencies]
+scripts-gen = { path = "../gen" }

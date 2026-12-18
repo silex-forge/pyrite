@@ -17,7 +17,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use core::time::Duration;
 
 use ardoise_proto::{DATA_MAX, LABEL, Link, Words};
-use basalte_abi::BUFFER_DATA;
+use basalte_abi::{BUFFER_ACCEPT, BUFFER_DATA, BUFFER_HANDLES};
 use basalte_sys::heap::{ProcessHeap, heap_words};
 use basalte_sys::start::{Cap, Launch, StartWord, launch_block, start_block};
 use basalte_sys::{EXIT_PANIC, Error, LOG_LINE_MAX, message_info};
@@ -854,29 +854,30 @@ pub struct KernelLink {
 }
 
 impl KernelLink {
-    /// Adresse de l'octet `offset` des données du tampon, s'il est dans la
-    /// page.
-    fn data(&self, offset: usize) -> Option<*mut u8> {
-        let offset = BUFFER_DATA.checked_add(u64::try_from(offset).ok()?)?;
+    /// Adresse de l'octet `offset` du tampon de messages (depuis son
+    /// début), s'il est dans la page.
+    fn field(&self, offset: u64) -> Option<*mut u8> {
         if offset >= PAGE {
             return None;
         }
         let address = usize::try_from(self.messages.checked_add(offset)?).ok()?;
         Some(core::ptr::with_exposed_provenance_mut(address))
     }
-}
 
-impl Link for KernelLink {
-    type Error = Error;
+    /// Adresse de l'octet `offset` des données du tampon, s'il est dans la
+    /// page.
+    fn data(&self, offset: usize) -> Option<*mut u8> {
+        self.field(BUFFER_DATA.checked_add(u64::try_from(offset).ok()?)?)
+    }
 
-    /// Capacité : la poignée d'appel `endpoint:` du manifeste (droit
-    /// `SEND`), appel `call` ; le tampon de messages du fil.
-    fn call(
+    /// L'appel : `data` posées, réponse lue ; rend aussi le mot
+    /// d'information de la réponse.
+    fn exchange(
         &mut self,
         words: Words,
         data: &[u8],
         reply: &mut [u8; DATA_MAX],
-    ) -> Result<(Words, usize), Error> {
+    ) -> Result<(Words, usize, u64), Error> {
         let data = data.get(..data.len().min(DATA_MAX)).unwrap_or(&[]);
         for (offset, byte) in data.iter().enumerate() {
             let address = self.data(offset).ok_or(Error::InvalidArgument)?;
@@ -896,8 +897,71 @@ impl Link for KernelLink {
             // écrire la réponse avant le retour de `call`.
             *byte = unsafe { address.read_volatile() };
         }
-        Ok((answer.words, got))
+        Ok((answer.words, got, answer.info))
     }
+}
+
+impl Link for KernelLink {
+    type Error = Error;
+
+    /// Capacité : la poignée d'appel `endpoint:` du manifeste (droit
+    /// `SEND`), appel `call` ; le tampon de messages du fil.
+    fn call(
+        &mut self,
+        words: Words,
+        data: &[u8],
+        reply: &mut [u8; DATA_MAX],
+    ) -> Result<(Words, usize), Error> {
+        self.exchange(words, data, reply)
+            .map(|(words, got, _)| (words, got))
+    }
+
+    /// Comme [`KernelLink::call`], la réponse pouvant porter une poignée
+    /// (une dérivation) : le tampon en accepte une (mot
+    /// [`BUFFER_ACCEPT`], remis à 0 par le noyau à chaque message livré),
+    /// installée à [`BUFFER_HANDLES`] et comptée dans les bits 9 à 11 du
+    /// mot d'information de la réponse. Capacité : celle de `call`.
+    fn call_taking(
+        &mut self,
+        words: Words,
+        data: &[u8],
+        reply: &mut [u8; DATA_MAX],
+    ) -> Result<(Words, usize, Option<u64>), Error> {
+        for (offset, byte) in (BUFFER_ACCEPT..).zip(1u64.to_le_bytes()) {
+            let address = self.field(offset).ok_or(Error::InvalidArgument)?;
+            // SAFETY: comme dans `exchange` : la page du tampon du fil.
+            unsafe { address.write_volatile(byte) };
+        }
+        let (words, got, info) = self.exchange(words, data, reply)?;
+        if info >> 9 & 7 != 1 {
+            return Ok((words, got, None));
+        }
+        let mut raw = [0u8; 4];
+        for (offset, byte) in (BUFFER_HANDLES..).zip(raw.iter_mut()) {
+            let address = self.field(offset).ok_or(Error::InvalidArgument)?;
+            // SAFETY: comme dans `exchange` ; le noyau y a installé la
+            // poignée avant le retour de `call`.
+            *byte = unsafe { address.read_volatile() };
+        }
+        Ok((words, got, Some(u64::from(u32::from_le_bytes(raw)))))
+    }
+
+    /// Ferme une poignée reçue que le client ne garde pas. Capacité :
+    /// `handle_close` sur une poignée de ce processus.
+    fn discard(&mut self, handle: u64) {
+        let _ = basalte_sys::handle_close(handle);
+    }
+}
+
+/// Renonce à la poignée dérivée `handle` de ce processus (voir
+/// [`Files::release`] : ses copies montées chez un enfant cessent aussi de
+/// servir), puis la ferme. Capacité : `handle` (`SEND`), appel `call`,
+/// puis `handle_close`.
+pub fn release_derived(handle: u64) {
+    if let Ok(mut files) = files_at(handle) {
+        let _ = files.release();
+    }
+    let _ = basalte_sys::handle_close(handle);
 }
 
 /// Les fichiers du processus, sur le service que le manifeste lui donne.
@@ -927,6 +991,20 @@ pub fn namespace() -> &'static Namespace {
 pub fn route(path: &[u8]) -> Result<(Files<KernelLink>, u64, ServicePath), FsError> {
     let (endpoint, rest) = namespace().route(path)?;
     Ok((files_at(endpoint)?, endpoint, rest))
+}
+
+/// Une poignée du noyau neuve, bornée au dossier `path` de l'espace de
+/// noms (en écriture si `write`), dérivée de celle du service qui le
+/// sert ; à monter chez un enfant puis à rendre ([`release_derived`]).
+/// Capacité : la poignée de ce service (`SEND`), appel `call` acceptant
+/// une poignée en réponse.
+///
+/// # Errors
+///
+/// Celles de [`route`] et de [`Files::derive`].
+pub fn derive(path: &[u8], write: bool) -> Result<u64, FsError> {
+    let (mut files, _, rest) = route(path)?;
+    files.derive(rest.as_bytes(), write)
 }
 
 /// Les fichiers du service au point d'appel `endpoint` (une poignée de

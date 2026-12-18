@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.16.0 — 2026-12-18 · « Des scripts de construction dans leur bac à sable »
+
+- **Scripts de construction** : `sbuild` compile le `build.rs` d'un
+  paquet pour l'hôte, le lance, et règle la bibliothèque par ce qu'il
+  écrit (`cargo::` et `cargo:` : `rustc-cfg`, `rustc-check-cfg`,
+  `rustc-env`, `rustc-link-search`, `rustc-link-lib`, `metadata`,
+  `warning`, `rerun-if-changed`, `rerun-if-env-changed` ; le reste
+  refusé), dans l'ordre de cargo. Environnement de cargo pour le script
+  (`OUT_DIR`, `TARGET`, `HOST`, `PROFILE`, `CARGO_FEATURE_*`,
+  `CARGO_CFG_*`, `DEP_<links>_*`…) et pour `rustc` (`CARGO_PKG_*`…).
+  Relance selon le contenu de ce que la dernière sortie nomme.
+- **L'hôte à part** : fonctionnalités résolues séparément pour la cible et
+  pour ce qui construit (scripts et leurs dépendances), profil
+  `build-override` par défaut de cargo, sans les `rustflags` de la cible.
+- **Bac à sable sous Silex** : le script ne reçoit rien de `sbuild`, sauf
+  l'espace de travail en lecture seule et son `OUT_DIR` en écriture, par
+  deux poignées dérivées bornées à leur dossier (droit `SEND` seul), sous
+  son quota. Correctif 0022 de `std` : `std::os::silex::fs::derive` et
+  `Derived` (rendue au service à sa fin, qui la révoque avec ses copies) ;
+  `silex-rt-std` : `KernelLink::call_taking`, `Files::derive`,
+  `Files::release`, essayés contre le vrai service d'Ardoise.
+- **`-j` selon la mémoire** : unités en parallèle dès que leurs
+  dépendances sont faites ; `--memory`, `--job-memory`, `--reserve`
+  ramènent `-j` à ce qui tient, `quota.memory` refuse avant tout
+  lancement si rien ne tient ; sous Silex, chaque enfant reçoit ce quota
+  (`--link-memory` pour les enfants de `rustc`).
+- **Verrou** : un seul `sbuild` par dossier de construction
+  (`.sbuild-lock` créé exclusivement).
+- **`vendor/`** : paquets copiés par `cargo vendor` construits comme par
+  cargo (`--cap-lints allow`, chemin entier).
+- **Éditeur de liens** : `CARGO_TARGET_<TRIPLE>_LINKER` et
+  `target.<triple>.linker`, pour la cible et pour l'hôte.
+- **`-v`** : écrit chaque commande lancée (`Running`) comme `cargo build
+  -v` ; `sbuild-vs-cargo` compare ainsi de vraies constructions avec
+  scripts (`tests/scripts`, `dev` et `release` : mêmes sept commandes
+  `rustc`, même `OUT_DIR`), les unités repérées par dossier de sortie.
+- **Scénario `sbuild-build`** (`exemples/scripts`,
+  `scripts/scenario-scripts.sh`, porte de la chaîne) : sous Silex, refus
+  `quota.memory` sans rien lancer, `-j 4` ramené à 3, sept unités et deux
+  scripts compilés pour Silex, liés par `wild`, lancés dans leur bac à
+  sable (vu de l'intérieur), quatre `.rlib` de la cible identiques à
+  l'octet à celles de l'hôte, seconde passe vide.
+- **`rustc-hote`** : sa racine a aussi la `std` de l'hôte de l'étape 1 et
+  `rust-lld`, pour lier les scripts sur l'hôte.
+- **Quota de `rustc -vV`** : sous Silex, `sbuild` lance aussi ses
+  questions à `rustc` sous le quota d'une unité (un enfant sans quota n'a
+  que 16 Mio et le chargeur refuse `rustc`).
+- **`std`** : un refus du chargeur dit sa raison (« the loader refused the
+  program (segment) »), correctif 0011.
+- Mesures : sept unités en 263 à 267 s sous Silex avec KVM (seconde
+  passe en 16 s), 1328 s sans KVM (seconde passe en 79 s) ; porte de la
+  chaîne verte en 7563 s.
+
 ## 0.15.0 — 2026-12-17 · « Un crate du noyau construit sous Silex »
 
 Jalon 5.4, deuxième version : `sbuild` tourne sous Silex et y construit deux bibliothèques du noyau Basalte, octet pour octet comme sur l'hôte.

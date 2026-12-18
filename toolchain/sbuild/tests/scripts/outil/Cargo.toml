@@ -1,0 +1,7 @@
+[package]
+name = "scripts-outil"
+version.workspace = true
+edition.workspace = true
+
+[features]
+hote = []

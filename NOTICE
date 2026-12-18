@@ -64,5 +64,11 @@ de Basalte (MIT OR Apache-2.0, les auteurs de Silex), à la révision
 épinglée ; `toolchain/rustc-hote` lie le pilote et le moteur Cranelift
 de la chaîne (MIT OR Apache-2.0), construits par elle.
 
+L'espace d'essai des scripts de construction (`toolchain/sbuild/tests/scripts`)
+contient, dans son `vendor/`, la crate `cfg-if` 1.0.0 (MIT OR
+Apache-2.0, Alex Crichton, https://github.com/rust-lang/cfg-if) telle que
+`cargo vendor` la copie, sans modification ; le scénario `sbuild-build`
+la copie dans l'image de la chaîne.
+
 Les autres projets tiers cités (rustc_codegen_cranelift, Motor OS…) le
 sont par référence, sans copie de leur code.

@@ -38,6 +38,16 @@ Silex : `scripts/essais.sh` les construit avec `-Zbuild-std`, et
 projetées de Basalte v0.17.0 ne servent pas encore (lancement de
 `rustc` sans copie : version suivante).
 
+**État (0.16.0)** : tâches 2 à 4 faites (conception 11.9) : `build.rs`
+compilés pour l'hôte et lancés, environnement et instructions de cargo,
+fonctionnalités de l'hôte résolues à part ; `-j` borné par la mémoire
+(`--memory`, `--job-memory`, refus `quota.memory` avant tout
+lancement) ; verrou `.sbuild-lock` ; sources de `vendor/`. Sous Silex,
+chaque script dans son bac à sable (deux poignées dérivées : espace de
+travail en lecture seule, `OUT_DIR` en écriture ; correctif 0022 de
+`std`). Scénario `sbuild-build` avec et sans KVM. Reste
+`build-latency`, qui attend le terminal.
+
 **Preuves**
 
 | Scénario | Critère |

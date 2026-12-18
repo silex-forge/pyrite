@@ -1,0 +1,6 @@
+# Sources de crates.io copiées par `cargo vendor` : rien ne vient du réseau.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"

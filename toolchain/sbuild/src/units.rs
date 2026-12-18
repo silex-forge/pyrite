@@ -1,47 +1,110 @@
-//! Le graphe des unités : une bibliothèque par paquet activé, ses
-//! dépendances, et la ligne de commande de `rustc` qui la construit,
-//! argument pour argument celle de `cargo build -v` (aux empreintes de
-//! nommage près, et sans `--error-format=json`).
+//! Le graphe des unités : par paquet activé et par contexte (cible ou
+//! hôte), sa bibliothèque ; pour un paquet qui a un `build.rs`, la
+//! construction du script (un exécutable de l'hôte) et son lancement. Les
+//! lignes de commande de `rustc` sont, argument pour argument, celles de
+//! `cargo build -v` (aux empreintes de nommage près, et sans
+//! `--error-format=json`) ; ce qu'un script écrit (`cargo::rustc-cfg`…)
+//! s'y ajoute au lancement (voir [`crate::script`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use onyx_crypto::digest::Sha256Stream;
 
-use crate::features::Activation;
+use crate::features::{Activation, Ctx, Key, dep_ctx};
 use crate::manifest::{self, Profile};
-use crate::plan::Plan;
+use crate::plan::{DepKind, Package, Plan};
 
-/// Une unité de construction : la bibliothèque d'un paquet.
+/// Ce que fait une unité.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Une bibliothèque (`rlib`).
+    Lib,
+    /// Le script de construction d'un paquet, compilé pour l'hôte.
+    ScriptBuild,
+    /// Le lancement de ce script ; sa sortie règle la bibliothèque.
+    ScriptRun,
+}
+
+/// Une unité de construction.
 #[derive(Debug, Clone)]
 pub struct Unit {
+    pub kind: Kind,
+    pub ctx: Ctx,
+    /// Nom du paquet.
     pub package: String,
+    /// Identifiant du paquet dans le plan.
+    pub id: String,
     pub crate_name: String,
     /// Empreinte de nommage (`-C metadata`, `-C extra-filename`).
     pub hash: String,
-    /// Unités dont elle dépend (indices), avec leur nom d'`--extern`.
+    /// Unités dont elle dépend (indices), avec leur nom d'`--extern`
+    /// (vide pour l'ordre seul : script avant bibliothèque).
     pub deps: Vec<(usize, String)>,
-    /// Arguments de `rustc`, lancé depuis la racine de l'espace de travail.
+    /// Bibliothèque : le lancement de son script ; lancement : la
+    /// construction du script.
+    pub script: Option<usize>,
+    /// Arguments de `rustc`, lancé depuis la racine de l'espace de
+    /// travail (vide pour un lancement de script).
     pub args: Vec<String>,
+    /// Variables d'environnement de `rustc` ou du script.
+    pub env: Vec<(String, String)>,
+    /// `--out-dir` de `rustc` ; pour un lancement, `OUT_DIR`.
+    pub out_dir: PathBuf,
+    /// Dossier du paquet, rapporté à la racine.
+    pub manifest_dir: PathBuf,
+    /// Clé `links` du paquet (`DEP_<links>_*` des scripts dépendants).
+    pub links: Option<String>,
 }
 
 impl Unit {
     /// La bibliothèque produite.
     #[must_use]
-    pub fn rlib(&self, deps_dir: &Path) -> PathBuf {
-        deps_dir.join(format!("lib{}-{}.rlib", self.crate_name, self.hash))
+    pub fn rlib(&self) -> PathBuf {
+        self.out_dir
+            .join(format!("lib{}-{}.rlib", self.crate_name, self.hash))
     }
 
     /// Les métadonnées produites, que les dépendants lisent.
     #[must_use]
-    pub fn rmeta(&self, deps_dir: &Path) -> PathBuf {
-        deps_dir.join(format!("lib{}-{}.rmeta", self.crate_name, self.hash))
+    pub fn rmeta(&self) -> PathBuf {
+        self.out_dir
+            .join(format!("lib{}-{}.rmeta", self.crate_name, self.hash))
+    }
+
+    /// L'exécutable d'un script de construction.
+    #[must_use]
+    pub fn executable(&self) -> PathBuf {
+        self.out_dir
+            .join(format!("{}-{}", self.crate_name, self.hash))
+    }
+
+    /// Le nom de sa marque d'empreinte, unique dans le dossier de
+    /// construction.
+    #[must_use]
+    pub fn mark_name(&self) -> String {
+        match self.kind {
+            Kind::Lib => format!("{}-{}", self.crate_name, self.hash),
+            Kind::ScriptBuild => format!("build-{}-{}", self.package, self.hash),
+            Kind::ScriptRun => format!("run-{}-{}", self.package, self.hash),
+        }
     }
 
     /// Le fichier des dépendances de sources écrit par `rustc`.
     #[must_use]
-    pub fn dep_info(&self, deps_dir: &Path) -> PathBuf {
-        deps_dir.join(format!("{}-{}.d", self.crate_name, self.hash))
+    pub fn dep_info(&self) -> PathBuf {
+        self.out_dir
+            .join(format!("{}-{}.d", self.crate_name, self.hash))
+    }
+
+    /// Ce que l'unité produit et qui doit exister pour qu'elle soit à jour.
+    #[must_use]
+    pub fn outputs(&self) -> Vec<PathBuf> {
+        match self.kind {
+            Kind::Lib => vec![self.rlib(), self.rmeta()],
+            Kind::ScriptBuild => vec![self.executable()],
+            Kind::ScriptRun => vec![self.out_dir.clone()],
+        }
     }
 }
 
@@ -51,6 +114,8 @@ pub struct Graph {
     pub units: Vec<Unit>,
     /// `<target-dir>/<cible>/<profil>/deps`.
     pub deps_dir: PathBuf,
+    /// `--target-dir`.
+    pub target_dir: PathBuf,
 }
 
 /// Ce qui règle toutes les unités.
@@ -58,10 +123,18 @@ pub struct Settings<'a> {
     pub target: &'a str,
     pub target_dir: &'a Path,
     pub profile: &'a Profile,
+    /// Options de `rustc` des unités de la cible (pas de l'hôte, comme
+    /// cargo avec `--target`).
     pub rustflags: &'a [String],
+    /// Paquets demandés (`CARGO_PRIMARY_PACKAGE`).
+    pub primary: &'a [String],
+    /// Éditeur de liens des unités de la cible (`-C linker`).
+    pub target_linker: Option<&'a str>,
+    /// Éditeur de liens des unités de l'hôte (scripts de construction).
+    pub host_linker: Option<&'a str>,
 }
 
-fn short_hash(parts: &[&str]) -> String {
+pub(crate) fn short_hash(parts: &[&str]) -> String {
     let mut h = Sha256Stream::new();
     for p in parts {
         h.update(p.as_bytes());
@@ -71,6 +144,19 @@ fn short_hash(parts: &[&str]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// Le profil des unités de l'hôte (`build-override` par défaut de
+/// cargo) : sans optimisation ni découpage réglé, déroulement des
+/// paniques ; le reste comme le profil.
+#[must_use]
+pub fn host_profile(p: &Profile) -> Profile {
+    Profile {
+        opt_level: "0".into(),
+        codegen_units: None,
+        panic_abort: false,
+        ..p.clone()
+    }
 }
 
 fn profile_flags(p: &Profile) -> Vec<String> {
@@ -115,105 +201,139 @@ fn assertion_flags(p: &Profile) -> Vec<String> {
     a
 }
 
-/// Construit le graphe des unités activées.
-///
-/// # Errors
-///
-/// Paquet sans bibliothèque, script de construction ou macro procédurale
-/// (pas encore), cycle, manifeste illisible.
-pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, String> {
-    let root_manifest = manifest::read(&plan.root.join("Cargo.toml"))?;
-    let profile_dir = s.target_dir.join(s.target).join(s.profile.dir);
-    let deps_dir = profile_dir.join("deps");
-    let host_deps = s.target_dir.join(s.profile.dir).join("deps");
+/// Ce qui sert à construire un nœud : les liens activés d'un paquet dans
+/// un contexte, (genre, nœud visé, nom d'`--extern`).
+fn links(plan: &Plan, act: &Activation, key: &Key) -> Vec<(DepKind, Key, String)> {
+    let pkg = &plan.packages[&key.1];
+    let mut out: Vec<(DepKind, Key, String)> = act.deps[key]
+        .iter()
+        .filter_map(|&i| {
+            let d = &pkg.declared[i];
+            plan.edge_for(&key.1, d).map(|e| {
+                (
+                    d.kind,
+                    (dep_ctx(key.0, d), e.to.clone()),
+                    e.extern_name.clone(),
+                )
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| (a.0, &a.2).cmp(&(b.0, &b.2)));
+    out.dedup();
+    out
+}
 
-    // Ordre : dépendances d'abord, puis par identifiant (déterministe).
-    let mut order: Vec<String> = Vec::new();
-    let mut state: BTreeMap<&str, bool> = BTreeMap::new();
-    fn visit<'p>(
-        plan: &'p Plan,
-        act: &'p Activation,
-        id: &'p str,
-        state: &mut BTreeMap<&'p str, bool>,
-        order: &mut Vec<String>,
-    ) -> Result<(), String> {
-        match state.get(id) {
-            Some(true) => return Ok(()),
-            Some(false) => return Err(format!("dependency cycle through `{id}`")),
-            None => {}
-        }
-        state.insert(id, false);
-        for &i in &act.deps[id] {
-            let d = &plan.packages[id].declared[i];
-            if let Some(e) = plan.edge_for(id, d) {
-                visit(plan, act, &e.to, state, order)?;
-            }
-        }
-        state.insert(id, true);
-        order.push(id.to_owned());
-        Ok(())
+/// Les variables de `rustc` que cargo pose pour un paquet.
+fn rustc_env(root: &Path, pkg: &Package, crate_name: &str, primary: bool) -> Vec<(String, String)> {
+    let dir = root.join(&pkg.dir);
+    let mut env: Vec<(String, String)> = vec![
+        ("CARGO_CRATE_NAME".into(), crate_name.into()),
+        ("CARGO_MANIFEST_DIR".into(), dir.display().to_string()),
+        (
+            "CARGO_MANIFEST_PATH".into(),
+            dir.join("Cargo.toml").display().to_string(),
+        ),
+    ];
+    for (k, v) in &pkg.metadata {
+        env.push((format!("CARGO_PKG_{k}"), v.clone()));
     }
-    for id in act.features.keys() {
-        visit(plan, act, id, &mut state, &mut order)?;
+    let (core, pre) = pkg
+        .version
+        .split_once('-')
+        .unwrap_or((pkg.version.as_str(), ""));
+    let mut parts = core.splitn(3, '.');
+    for k in ["MAJOR", "MINOR", "PATCH"] {
+        env.push((
+            format!("CARGO_PKG_VERSION_{k}"),
+            parts.next().unwrap_or("").to_owned(),
+        ));
+    }
+    env.push(("CARGO_PKG_VERSION_PRE".into(), pre.into()));
+    if primary {
+        env.push(("CARGO_PRIMARY_PACKAGE".into(), "1".into()));
+    }
+    env
+}
+
+struct Ctxs<'a> {
+    plan: &'a Plan,
+    s: &'a Settings<'a>,
+    root_manifest: toml::Table,
+    host_profile: Profile,
+}
+
+impl Ctxs<'_> {
+    fn profile(&self, ctx: Ctx) -> &Profile {
+        match ctx {
+            Ctx::Target => self.s.profile,
+            Ctx::Host => &self.host_profile,
+        }
     }
 
-    let mut index: BTreeMap<String, usize> = BTreeMap::new();
-    let mut units: Vec<Unit> = Vec::new();
-    for id in order {
-        let pkg = &plan.packages[&id];
-        if pkg.outside {
-            return Err(format!(
-                "`{}` is outside the workspace (vendor/ not supported yet)",
-                pkg.name
-            ));
+    /// `<target-dir>[/<cible>]/<profil>` du contexte.
+    fn profile_dir(&self, ctx: Ctx) -> PathBuf {
+        match ctx {
+            Ctx::Target => self
+                .s
+                .target_dir
+                .join(self.s.target)
+                .join(self.s.profile.dir),
+            Ctx::Host => self.s.target_dir.join(self.s.profile.dir),
         }
-        if pkg.has_build_script() {
-            return Err(format!("`{}`: build.rs not supported yet", pkg.name));
-        }
-        let lib = pkg
-            .lib()
-            .ok_or_else(|| format!("`{}` has no library", pkg.name))?;
-        if lib.crate_types.iter().any(|t| t != "lib" && t != "rlib") {
-            return Err(format!(
-                "`{}`: crate type {:?} not supported yet",
-                pkg.name, lib.crate_types
-            ));
-        }
-        let crate_name = lib.name.replace('-', "_");
-        let features: Vec<&String> = act.features[&id].iter().collect();
-        let mut deps: Vec<(usize, String)> = act.deps[&id]
-            .iter()
-            .filter_map(|&i| plan.edge_for(&id, &pkg.declared[i]))
-            .map(|e| (index[&e.to], e.extern_name.clone()))
-            .collect();
-        deps.sort_by(|a, b| a.1.cmp(&b.1));
-        deps.dedup();
+    }
 
-        let dep_hashes: Vec<&str> = deps.iter().map(|(u, _)| units[*u].hash.as_str()).collect();
-        let feature_list: Vec<&str> = features.iter().map(|f| f.as_str()).collect();
-        let hash = short_hash(
-            &[
-                &[id.as_str(), s.target, s.profile.dir][..],
-                &feature_list,
-                &dep_hashes,
-            ]
-            .concat(),
-        );
+    fn host_deps(&self) -> PathBuf {
+        self.profile_dir(Ctx::Host).join("deps")
+    }
 
-        let manifest_table = manifest::read(&plan.root.join(&pkg.dir).join("Cargo.toml"))?;
+    /// Les arguments communs d'un `rustc` : de `--crate-name` à `-L`.
+    #[allow(clippy::too_many_arguments)]
+    fn base_args(
+        &self,
+        pkg: &Package,
+        ctx: Ctx,
+        crate_name: &str,
+        edition: &str,
+        src: &Path,
+        bin: bool,
+        features: &[&String],
+        hash: &str,
+        out_dir: &Path,
+    ) -> Result<Vec<String>, String> {
+        let profile = self.profile(ctx);
+        // Comme cargo : les sources d'un registre (`vendor/`) par leur
+        // chemin entier, celles de l'espace rapportées à la racine.
+        let src = if pkg.registry {
+            self.plan.root.join(src)
+        } else {
+            src.to_path_buf()
+        };
         let mut args: Vec<String> = vec![
             "--crate-name".into(),
-            crate_name.clone(),
-            format!("--edition={}", lib.edition),
-            lib.src.display().to_string(),
-            "--crate-type".into(),
-            "lib".into(),
-            "--emit=dep-info,metadata,link".into(),
+            crate_name.into(),
+            format!("--edition={edition}"),
+            src.display().to_string(),
         ];
-        args.extend(profile_flags(s.profile));
-        args.extend(manifest::lint_flags(&manifest_table, &root_manifest)?);
-        args.extend(assertion_flags(s.profile));
-        for f in &features {
+        if bin {
+            args.extend([
+                "--crate-type".into(),
+                "bin".into(),
+                "--emit=dep-info,link".into(),
+            ]);
+        } else {
+            args.extend([
+                "--crate-type".into(),
+                "lib".into(),
+                "--emit=dep-info,metadata,link".into(),
+            ]);
+        }
+        args.extend(profile_flags(profile));
+        if !pkg.registry {
+            let manifest_table = manifest::read(&self.plan.root.join(&pkg.dir).join("Cargo.toml"))?;
+            args.extend(manifest::lint_flags(&manifest_table, &self.root_manifest)?);
+        }
+        args.extend(assertion_flags(profile));
+        for f in features {
             args.push("--cfg".into());
             args.push(format!("feature=\"{f}\""));
         }
@@ -223,7 +343,7 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
             .features
             .keys()
             .map(|f| format!("\"{f}\""))
-            .chain(implicit_features(plan, &id).map(|f| format!("\"{f}\"")))
+            .chain(implicit_features(self.plan, &pkg.id).map(|f| format!("\"{f}\"")))
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -235,41 +355,316 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
             "-C".into(),
             format!("extra-filename=-{hash}"),
             "--out-dir".into(),
-            deps_dir.display().to_string(),
-            "--target".into(),
-            s.target.into(),
+            out_dir.display().to_string(),
         ]);
-        if let Some(strip) = &s.profile.strip {
+        if ctx == Ctx::Target {
+            args.extend(["--target".into(), self.s.target.into()]);
+        }
+        let linker = match ctx {
+            Ctx::Target => self.s.target_linker,
+            Ctx::Host => self.s.host_linker,
+        };
+        if let Some(linker) = linker {
+            args.extend(["-C".into(), format!("linker={linker}")]);
+        }
+        if let Some(strip) = &profile.strip {
             args.extend(["-C".into(), format!("strip={strip}")]);
         }
-        if s.profile.incremental && pkg.member {
+        if profile.incremental && pkg.member {
             args.extend([
                 "-C".into(),
-                format!("incremental={}", profile_dir.join("incremental").display()),
+                format!(
+                    "incremental={}",
+                    self.profile_dir(ctx).join("incremental").display()
+                ),
             ]);
         }
         args.extend([
             "-L".into(),
-            format!("dependency={}", deps_dir.display()),
-            "-L".into(),
-            format!("dependency={}", host_deps.display()),
+            format!(
+                "dependency={}",
+                self.profile_dir(ctx).join("deps").display()
+            ),
         ]);
-        for (u, name) in &deps {
-            args.push("--extern".into());
-            args.push(format!("{name}={}", units[*u].rmeta(&deps_dir).display()));
+        if ctx == Ctx::Target {
+            args.extend([
+                "-L".into(),
+                format!("dependency={}", self.host_deps().display()),
+            ]);
         }
-        args.extend(s.rustflags.iter().cloned());
+        Ok(args)
+    }
+}
 
-        index.insert(id.clone(), units.len());
+/// Construit le graphe des unités activées.
+///
+/// # Errors
+///
+/// Paquet sans bibliothèque, hors de la racine, macro procédurale (pas
+/// encore), cycle, manifeste illisible.
+pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, String> {
+    let c = Ctxs {
+        plan,
+        s,
+        root_manifest: manifest::read(&plan.root.join("Cargo.toml"))?,
+        host_profile: host_profile(s.profile),
+    };
+
+    // Ordre : dépendances d'abord, puis par clé (déterministe).
+    let mut order: Vec<Key> = Vec::new();
+    let mut state: BTreeMap<Key, bool> = BTreeMap::new();
+    fn visit(
+        plan: &Plan,
+        act: &Activation,
+        key: &Key,
+        state: &mut BTreeMap<Key, bool>,
+        order: &mut Vec<Key>,
+    ) -> Result<(), String> {
+        match state.get(key) {
+            Some(true) => return Ok(()),
+            Some(false) => return Err(format!("dependency cycle through `{}`", key.1)),
+            None => {}
+        }
+        state.insert(key.clone(), false);
+        for (_, to, _) in links(plan, act, key) {
+            visit(plan, act, &to, state, order)?;
+        }
+        state.insert(key.clone(), true);
+        order.push(key.clone());
+        Ok(())
+    }
+    for key in act.features.keys() {
+        visit(plan, act, key, &mut state, &mut order)?;
+    }
+
+    let mut index: BTreeMap<Key, usize> = BTreeMap::new();
+    let mut units: Vec<Unit> = Vec::new();
+    for key in order {
+        let (ctx, id) = (key.0, key.1.clone());
+        let pkg = &plan.packages[&id];
+        if pkg.outside {
+            return Err(format!(
+                "`{}` is outside the workspace and not vendored (cargo vendor)",
+                pkg.name
+            ));
+        }
+        let lib = pkg
+            .lib()
+            .ok_or_else(|| format!("`{}` has no library", pkg.name))?;
+        if lib.crate_types.iter().any(|t| t != "lib" && t != "rlib") {
+            return Err(format!(
+                "`{}`: crate type {:?} not supported yet",
+                pkg.name, lib.crate_types
+            ));
+        }
+        let crate_name = lib.name.replace('-', "_");
+        let features: Vec<&String> = act.features[&key].iter().collect();
+        let feature_list: Vec<&str> = features.iter().map(|f| f.as_str()).collect();
+        let all = links(plan, act, &key);
+        let normal: Vec<(usize, String)> = all
+            .iter()
+            .filter(|(k, _, _)| *k == DepKind::Normal)
+            .map(|(_, to, name)| (index[to], name.clone()))
+            .collect();
+        let primary = ctx == Ctx::Target && s.primary.contains(&pkg.name);
+        let env = rustc_env(&plan.root, pkg, &crate_name, primary);
+
+        // Le script de construction : compilé (hôte), puis lancé.
+        let mut script = None;
+        if let Some(bs) = pkg.build_script() {
+            let build_deps: Vec<(usize, String)> = all
+                .iter()
+                .filter(|(k, _, _)| *k == DepKind::Build)
+                .map(|(_, to, name)| (index[to], name.clone()))
+                .collect();
+            let dep_hashes: Vec<&str> = build_deps
+                .iter()
+                .map(|(u, _)| units[*u].hash.as_str())
+                .collect();
+            let hash = short_hash(
+                &[
+                    &[id.as_str(), "build-script", s.profile.dir][..],
+                    &feature_list,
+                    &dep_hashes,
+                ]
+                .concat(),
+            );
+            let out_dir = c
+                .profile_dir(Ctx::Host)
+                .join("build")
+                .join(format!("{}-{hash}", pkg.name));
+            let mut args = c.base_args(
+                pkg,
+                Ctx::Host,
+                "build_script_build",
+                &bs.edition,
+                &bs.src,
+                true,
+                &features,
+                &hash,
+                &out_dir,
+            )?;
+            for (u, name) in &build_deps {
+                args.push("--extern".into());
+                args.push(format!("{name}={}", units[*u].rlib().display()));
+            }
+            if pkg.registry {
+                args.extend(["--cap-lints".into(), "allow".into()]);
+            }
+            let build = units.len();
+            units.push(Unit {
+                kind: Kind::ScriptBuild,
+                ctx: Ctx::Host,
+                package: pkg.name.clone(),
+                id: id.clone(),
+                crate_name: "build_script_build".into(),
+                hash: hash.clone(),
+                deps: build_deps,
+                script: None,
+                args,
+                env: rustc_env(&plan.root, pkg, "build_script_build", false),
+                out_dir,
+                manifest_dir: pkg.dir.clone(),
+                links: pkg.links.clone(),
+            });
+            let run_hash = short_hash(&[id.as_str(), "run", s.target, &hash]);
+            let run_dir = c
+                .profile_dir(ctx)
+                .join("build")
+                .join(format!("{}-{run_hash}", pkg.name))
+                .join("out");
+            // Les scripts des dépendances d'abord (`DEP_<links>_*`).
+            let run_deps: Vec<(usize, String)> = normal
+                .iter()
+                .filter_map(|(u, _)| units[*u].script.map(|r| (r, String::new())))
+                .collect();
+            let run = units.len();
+            units.push(Unit {
+                kind: Kind::ScriptRun,
+                ctx,
+                package: pkg.name.clone(),
+                id: id.clone(),
+                crate_name: "build_script_build".into(),
+                hash: run_hash,
+                deps: run_deps,
+                script: Some(build),
+                args: Vec::new(),
+                env: script_env(&c, pkg, ctx, &features, &run_dir),
+                out_dir: run_dir,
+                manifest_dir: pkg.dir.clone(),
+                links: pkg.links.clone(),
+            });
+            script = Some(run);
+        }
+
+        let dep_hashes: Vec<&str> = normal
+            .iter()
+            .map(|(u, _)| units[*u].hash.as_str())
+            .collect();
+        let ctx_name = match ctx {
+            Ctx::Target => s.target,
+            Ctx::Host => "host",
+        };
+        let hash = short_hash(
+            &[
+                &[id.as_str(), ctx_name, s.profile.dir][..],
+                &feature_list,
+                &dep_hashes,
+            ]
+            .concat(),
+        );
+        let out_dir = c.profile_dir(ctx).join("deps");
+        let mut args = c.base_args(
+            pkg,
+            ctx,
+            &crate_name,
+            &lib.edition,
+            &lib.src,
+            false,
+            &features,
+            &hash,
+            &out_dir,
+        )?;
+        for (u, name) in &normal {
+            args.push("--extern".into());
+            args.push(format!("{name}={}", units[*u].rmeta().display()));
+        }
+        if pkg.registry {
+            args.extend(["--cap-lints".into(), "allow".into()]);
+        }
+        if ctx == Ctx::Target {
+            args.extend(s.rustflags.iter().cloned());
+        }
+        let mut deps = normal;
+        if let Some(run) = script {
+            deps.push((run, String::new()));
+        }
+        index.insert(key.clone(), units.len());
         units.push(Unit {
+            kind: Kind::Lib,
+            ctx,
             package: pkg.name.clone(),
+            id: id.clone(),
             crate_name,
             hash,
             deps,
+            script,
             args,
+            env,
+            out_dir,
+            manifest_dir: pkg.dir.clone(),
+            links: pkg.links.clone(),
         });
     }
-    Ok(Graph { units, deps_dir })
+    Ok(Graph {
+        units,
+        deps_dir: c.profile_dir(Ctx::Target).join("deps"),
+        target_dir: s.target_dir.to_path_buf(),
+    })
+}
+
+/// L'environnement d'un script de construction, comme cargo le donne
+/// (sans ce qui dépend de la machine : `RUSTC`, `HOST`, `NUM_JOBS`,
+/// `CARGO_CFG_*`, ajoutés au lancement).
+fn script_env(
+    c: &Ctxs<'_>,
+    pkg: &Package,
+    ctx: Ctx,
+    features: &[&String],
+    out_dir: &Path,
+) -> Vec<(String, String)> {
+    let profile = c.profile(ctx);
+    let mut env = rustc_env(&c.plan.root, pkg, "build_script_build", false);
+    env.retain(|(k, _)| k != "CARGO_CRATE_NAME");
+    for f in features {
+        env.push((
+            format!("CARGO_FEATURE_{}", f.to_uppercase().replace('-', "_")),
+            "1".into(),
+        ));
+    }
+    if let Some(l) = &pkg.links {
+        env.push(("CARGO_MANIFEST_LINKS".into(), l.clone()));
+    }
+    let target = match ctx {
+        Ctx::Target => c.s.target.to_owned(),
+        Ctx::Host => String::new(),
+    };
+    env.extend([
+        (
+            "OUT_DIR".into(),
+            c.plan.root.join(out_dir).display().to_string(),
+        ),
+        ("TARGET".into(), target),
+        ("OPT_LEVEL".into(), profile.opt_level.clone()),
+        ("DEBUG".into(), profile.debuginfo.is_some().to_string()),
+        ("PROFILE".into(), c.s.profile.dir.to_owned()),
+    ]);
+    if ctx == Ctx::Target {
+        env.push(("CARGO_ENCODED_RUSTFLAGS".into(), c.s.rustflags.join("\x1f")));
+    } else {
+        env.push(("CARGO_ENCODED_RUSTFLAGS".into(), String::new()));
+    }
+    env
 }
 
 /// Les dépendances optionnelles qui sont des fonctionnalités implicites.
@@ -277,7 +672,7 @@ fn implicit_features<'a>(plan: &'a Plan, id: &'a str) -> impl Iterator<Item = &'
     let pkg = &plan.packages[id];
     pkg.declared
         .iter()
-        .filter(|d| d.optional)
+        .filter(|d| d.optional && d.kind != DepKind::Dev)
         .map(|d| d.local.as_str())
         .filter(move |name| {
             let explicit = format!("dep:{name}");
@@ -297,6 +692,31 @@ mod tests {
         assert_eq!(
             short_hash(&["essai-a", "x86_64-unknown-none"]),
             "190783baa156ecb2"
+        );
+    }
+
+    #[test]
+    fn profil_de_l_hote() {
+        let release = Profile {
+            dir: "release",
+            opt_level: "3".into(),
+            debuginfo: Some("1".into()),
+            debug_assertions: false,
+            overflow_checks: true,
+            panic_abort: true,
+            codegen_units: Some(1),
+            incremental: false,
+            strip: None,
+        };
+        let host = host_profile(&release);
+        assert_eq!(host.opt_level, "0");
+        assert!(!host.panic_abort && host.codegen_units.is_none());
+        assert_eq!(host.debuginfo.as_deref(), Some("1"));
+        // `-C debug-assertions=off` (rustc les met à opt-level 0), et les
+        // dépassements vérifiés comme le profil.
+        assert_eq!(
+            assertion_flags(&host),
+            ["-C", "debug-assertions=off", "-C", "overflow-checks=on"]
         );
     }
 }

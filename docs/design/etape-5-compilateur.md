@@ -717,6 +717,82 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   `pyrite-toolchaind` passent par `Loader::spawn_from` ; ce sera une
   version suivante.
 
+### 11.9 Scripts de construction, `-j` et `vendor/` (0.16.0)
+
+- **Deux contextes** : la résolution des fonctionnalités (résolveur 2)
+  sépare la cible et l'hôte. Un script de construction et ses
+  dépendances de construction sont résolus pour l'hôte, à part : un
+  paquet employé des deux côtés a ses fonctionnalités de chaque côté
+  (`scripts-outil` a `hote` pour le script de `scripts-gen`, pas pour la
+  cible), comme cargo.
+- **Unités** : pour un paquet qui a un `build.rs`, la compilation du
+  script (exécutable de l'hôte, `build/<paquet>-<empreinte>`), son
+  lancement (`OUT_DIR` sous `<cible>/<profil>/build/…/out`), puis la
+  bibliothèque. Les unités de l'hôte suivent le profil `build-override`
+  par défaut de cargo (`opt-level` 0, déroulement, `codegen-units` non
+  réglé) et ne reçoivent pas les `rustflags` de la cible. Ce que le
+  script écrit (`cargo::` ou `cargo:`) règle la bibliothèque dans l'ordre
+  de cargo : `-L`, `-l`, `--cfg`, `--check-cfg` après les `rustflags`,
+  `rustc-env` à son environnement, `metadata` aux `DEP_<links>_<clé>` des
+  scripts dépendants ; une instruction inconnue (`rustc-flags`…) est
+  refusée par un message. Le script reçoit l'environnement de cargo :
+  `OUT_DIR`, `TARGET`, `HOST`, `PROFILE`, `OPT_LEVEL`, `DEBUG`,
+  `NUM_JOBS`, `RUSTC`, `CARGO_FEATURE_*`, `CARGO_CFG_*` (d'après `rustc
+  --print cfg`, gardé dans le dossier de construction : sous Silex,
+  chaque lancement de `rustc` coûte sa lecture), `CARGO_PKG_*`,
+  `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_LINKS`,
+  `CARGO_ENCODED_RUSTFLAGS`. `rustc` reçoit aussi les `CARGO_PKG_*`,
+  `CARGO_CRATE_NAME`, `CARGO_MANIFEST_DIR`, `CARGO_PRIMARY_PACKAGE`.
+- **Relance** : un script est relancé si son exécutable, son
+  environnement (hors `NUM_JOBS`) ou le contenu de ce que sa dernière
+  sortie nomme par `rerun-if-changed` change (sans cela : tout le dossier
+  du paquet, `target` exclu), ou la valeur d'une variable de
+  `rerun-if-env-changed`.
+- **Bac à sable sous Silex** : le script est lancé par
+  `CommandExt::sandbox` (il ne reçoit rien de `sbuild` : ni journal, ni
+  fichiers, ni espace de noms) avec deux montages seulement : l'espace de
+  travail, par une poignée dérivée en lecture seule, et son `OUT_DIR`,
+  par une poignée dérivée en écriture, chacune bornée à son dossier par
+  le service de fichiers (`Request::Derive` d'Ardoise), avec le seul
+  droit `SEND` (il ne peut pas les donner plus loin), sous son quota.
+  `std::os::silex::fs::derive` (correctif 0022, `KernelLink::call_taking`
+  dans `silex-rt-std`) fait la poignée ; à sa fin, elle est rendue au
+  service, qui la révoque avec ses copies. Le scénario `sbuild-build` le
+  vérifie de l'intérieur : le script de `scripts-app` ne voit pas
+  `/toolchain`, lit ses sources, ne peut pas y écrire, écrit dans son
+  `OUT_DIR`. Sur l'hôte, rien ne change (comme cargo).
+- **`-j` et mémoire** : jusqu'à `-j` unités à la fois, chacune dès que
+  ses dépendances sont faites. `--memory` (ou `SBUILD_MEMORY`) est la
+  mémoire de `sbuild`, `--job-memory` (ou `SILEX_CHILD_QUOTA`) celle de
+  chaque `rustc` ou script, `--reserve` (64 Mio) ce que `sbuild` garde :
+  `-j` est ramené à ce qui tient, et la construction refusée par
+  `quota.memory` avant tout lancement si rien ne tient. Sous Silex,
+  chaque enfant reçoit ce quota, et `rustc` en passe le quart
+  (`--link-memory`) à l'éditeur de liens, à l'assembleur et aux macros.
+- **Verrou** : un seul `sbuild` par dossier de construction,
+  `<target-dir>/.sbuild-lock` créé exclusivement (pas de `File::lock`
+  sous Silex), retiré à la fin ; laissé par un `sbuild` tué, le message
+  dit de le retirer.
+- **`vendor/`** : un paquet copié par `cargo vendor` sous la racine est
+  construit comme cargo le construit (chemin entier de ses sources,
+  `--cap-lints allow`, sans les lints de l'espace) ; un paquet d'un
+  registre hors de la racine est refusé.
+- **Éditeur de liens** : `CARGO_TARGET_<TRIPLE>_LINKER` ou
+  `target.<triple>.linker`, pour la cible et pour l'hôte (`-C linker`,
+  place de cargo) : sous Silex, `/toolchain/bin/wild` pour les scripts.
+- **`sbuild-vs-cargo`** étendu : `tests/scripts` (trois crates, deux
+  scripts, `cfg-if` 1.0.0 copié par `cargo vendor`) est construit pour de
+  bon par cargo puis par `sbuild -v`, en `dev` et en `release` : mêmes
+  sept commandes `rustc`, ce que les scripts ajoutent compris, et même
+  `OUT_DIR`.
+- **Mêmes octets que l'hôte** : les quatre `.rlib` de la cible faites sous
+  Silex sont identiques à celles du `rustc` de l'hôte avec Cranelift, les
+  sources et le dossier de construction renommés des deux côtés
+  (`include!` du code généré inscrit son chemin). La racine de
+  `rustc-hote` a désormais aussi la `std` de l'hôte de l'étape 1 et son
+  éditeur de liens (`gcc-ld`, `rust-lld`), pour lier les scripts sur
+  l'hôte.
+
 ## 12. Laissé aux plans
 
 - Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.

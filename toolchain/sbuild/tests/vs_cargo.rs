@@ -12,6 +12,12 @@
 //! Puis une vraie construction de `tests/espace` : tout est construit,
 //! rien la seconde fois, rien après une réécriture à l'identique, la
 //! chaîne des dépendants après un changement de contenu.
+//!
+//! Enfin `tests/scripts` (scripts de construction, dépendance de
+//! construction aux fonctionnalités propres à l'hôte, `cargo vendor`) :
+//! construit pour de bon par cargo puis par `sbuild -v`, mêmes commandes
+//! `rustc` (ce que les scripts ajoutent compris), mêmes sorties des
+//! scripts ; relance selon `rerun-if-changed` ; verrou ; `quota.memory`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -88,7 +94,10 @@ fn normalize_word(w: &str) -> String {
     out
 }
 
-/// Par nom de crate, ses arguments normalisés (sans le chemin de `rustc`).
+/// Par unité (dossier de sortie et nom de crate : une crate de l'hôte et
+/// de la cible, les scripts de chaque paquet), ses arguments normalisés
+/// (sans le chemin de `rustc`). Les lignes sans `--crate-name` (scripts
+/// lancés) sont laissées.
 fn commands(lines: impl Iterator<Item = String>) -> BTreeMap<String, Vec<String>> {
     let mut map = BTreeMap::new();
     for line in lines {
@@ -98,12 +107,16 @@ fn commands(lines: impl Iterator<Item = String>) -> BTreeMap<String, Vec<String>
             .filter(|w| w != "--error-format=json" && !w.starts_with("--json="))
             .map(|w| normalize_word(&w))
             .collect();
-        let name = args
-            .iter()
-            .position(|w| w == "--crate-name")
-            .map(|i| args[i + 1].clone())
-            .expect("--crate-name");
-        assert!(map.insert(name.clone(), args).is_none(), "{name} twice");
+        let value = |key: &str| {
+            args.iter()
+                .position(|w| w == key)
+                .map(|i| args[i + 1].clone())
+        };
+        let Some(name) = value("--crate-name") else {
+            continue;
+        };
+        let key = format!("{} {name}", value("--out-dir").unwrap_or_default());
+        assert!(map.insert(key.clone(), args).is_none(), "{key} twice");
     }
     map
 }
@@ -155,10 +168,7 @@ fn cargo(ws: &Path, target_dir: &Path, extra: &[&str]) -> BTreeMap<String, Vec<S
         .unwrap();
     let text = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "cargo build failed:\n{text}");
-    let found = commands(text.lines().filter_map(|l| {
-        let l = l.trim_start().strip_prefix("Running `")?;
-        Some(l.strip_suffix('`').unwrap_or(l).to_owned())
-    }));
+    let found = running(&text);
     // Dossier de construction neuf : cargo doit avoir lancé rustc. Sans
     // commande lue, la comparaison ne prouverait rien.
     assert!(
@@ -166,6 +176,14 @@ fn cargo(ws: &Path, target_dir: &Path, extra: &[&str]) -> BTreeMap<String, Vec<S
         "cargo build -v in an empty target dir printed no `Running` line:\n{text}"
     );
     found
+}
+
+/// Les commandes `rustc` des lignes `Running `…`` (cargo et `sbuild -v`).
+fn running(text: &str) -> BTreeMap<String, Vec<String>> {
+    commands(text.lines().filter_map(|l| {
+        let l = l.trim_start().strip_prefix("Running `")?;
+        Some(l.strip_suffix('`').unwrap_or(l).to_owned())
+    }))
 }
 
 fn make_plan(ws: &Path, file: &Path) {
@@ -389,4 +407,121 @@ fn refus() {
     }
     let (ok, text) = sbuild(&ws, &dir.join("absent.json"), &t, &[]);
     assert!(!ok && text.contains("sbuild plan"), "{text}");
+}
+
+/// Les fichiers d'un dossier, chemin relatif et contenu, dans l'ordre.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let rel = path.strip_prefix(dir).unwrap().to_path_buf();
+                out.insert(rel, fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// Le dossier `OUT_DIR` du script de `package` (`build/<paquet>-*/out`).
+fn out_dir(t: &Path, profile: &str, package: &str) -> PathBuf {
+    let build = t.join(TARGET).join(profile).join("build");
+    let found: Vec<PathBuf> = fs::read_dir(&build)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&format!("{package}-"))
+                && p.join("out").is_dir()
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    found[0].join("out")
+}
+
+#[test]
+fn scripts_de_construction() {
+    let dir = scratch("scripts");
+    let ws = dir.join("espace");
+    copy(&manifest_dir().join("tests/scripts"), &ws);
+    let plan = dir.join("plan.json");
+    make_plan(&ws, &plan);
+    let t = dir.join("t");
+    for (profile, extra) in [("debug", &[][..]), ("release", &["--release"][..])] {
+        let expected = cargo(&ws, &t, extra);
+        let cargo_out = tree(&out_dir(&t, profile, "scripts-gen"));
+        fs::remove_dir_all(&t).unwrap();
+        let mut args = extra.to_vec();
+        args.extend(["-v", "-j", "3"]);
+        let (ok, text) = sbuild(&ws, &plan, &t, &args);
+        assert!(ok, "{text}");
+        let got = running(&text);
+        assert_eq!(
+            got.keys().collect::<Vec<_>>(),
+            expected.keys().collect::<Vec<_>>(),
+            "{profile}: units"
+        );
+        for (unit, args) in &expected {
+            assert_eq!(&got[unit], args, "{profile}: {unit}");
+        }
+        assert_eq!(expected.len(), 7, "{expected:#?}");
+        let ours = tree(&out_dir(&t, profile, "scripts-gen"));
+        assert_eq!(ours, cargo_out, "{profile}: OUT_DIR");
+        let carres = String::from_utf8(ours[Path::new("carres.rs")].clone()).unwrap();
+        // `hote` pour l'outil du script seulement : 0, 1, 4… et pas 1, 2, 5….
+        assert!(carres.contains("&[0, 1, 4, 9, 16, 25, ]"), "{carres}");
+        println!("scripts {profile}: {} units, same as cargo", expected.len());
+    }
+
+    // Rien à refaire ; puis la donnée nommée par rerun-if-changed.
+    let build = || {
+        let (ok, text) = sbuild(&ws, &plan, &t, &["--release"]);
+        assert!(ok, "{text}");
+        text
+    };
+    let text = build();
+    assert!(summary(&text).0.is_empty(), "{text}");
+    fs::write(ws.join("gen/data/limite.txt"), "30\n").unwrap();
+    let text = build();
+    assert!(summary(&text).0.is_empty(), "same content: {text}");
+    fs::write(ws.join("gen/data/limite.txt"), "10\n").unwrap();
+    let text = build();
+    let (built, _) = summary(&text);
+    assert_eq!(built, ["scripts-app", "scripts-gen"], "{text}");
+    assert!(
+        text.contains("Running scripts-gen (build script)"),
+        "{text}"
+    );
+    let carres =
+        fs::read_to_string(out_dir(&t, "release", "scripts-gen").join("carres.rs")).unwrap();
+    assert!(carres.contains("&[0, 1, 4, 9, ]"), "{carres}");
+
+    // Un seul sbuild par dossier de construction.
+    fs::write(t.join(".sbuild-lock"), "1\n").unwrap();
+    let (ok, text) = sbuild(&ws, &plan, &t, &["--release"]);
+    assert!(!ok && text.contains("locked by another sbuild"), "{text}");
+    fs::remove_file(t.join(".sbuild-lock")).unwrap();
+
+    // La mémoire : -j ramené à ce qui tient, refus si rien ne tient.
+    let mib = |n: u64| (n << 20).to_string();
+    let (ok, text) = sbuild(
+        &ws,
+        &plan,
+        &t,
+        &["-j", "8", "--memory", &mib(1400), "--job-memory", &mib(600)],
+    );
+    assert!(ok && text.contains("Jobs 2 (of 8;"), "{text}");
+    let (ok, text) = sbuild(
+        &ws,
+        &plan,
+        &t,
+        &["--memory", &mib(600), "--job-memory", &mib(600)],
+    );
+    assert!(!ok && text.contains("quota.memory: "), "{text}");
 }

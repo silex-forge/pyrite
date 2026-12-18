@@ -1,7 +1,7 @@
 [package]
 name = "sbuild"
 description = "Le pilote de construction de Silex : lit l'espace de travail Cargo et son plan résolu, lance rustc comme cargo, reconstruit selon le contenu"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
@@ -19,7 +19,11 @@ toml = "0.9"
 # Hors de l'espace de travail de Pyrite : construit pour la cible par
 # scripts/std.sh, essayé sur l'hôte (contre cargo) par scripts/porte.sh.
 [workspace]
-exclude = ["tests/espace"]
+exclude = ["tests/espace", "tests/scripts"]
+
+# `target_os = "silex"` : le bac à sable des scripts sous Silex.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("silex"))'] }
 
 [profile.release]
 panic = "abort"

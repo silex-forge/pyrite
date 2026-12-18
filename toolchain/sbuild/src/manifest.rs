@@ -178,6 +178,40 @@ pub fn profile(root: &Table, release: bool) -> Result<Profile, String> {
     Ok(p)
 }
 
+/// L'éditeur de liens de la cible `triple`, comme cargo :
+/// `CARGO_TARGET_<TRIPLE>_LINKER`, sinon `target.<triple>.linker` de
+/// `.cargo/config.toml` ; `None` : celui de `rustc`.
+///
+/// # Errors
+///
+/// Fichier mal formé.
+pub fn linker_from(
+    root: &Path,
+    triple: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Option<String>, String> {
+    let var = format!(
+        "CARGO_TARGET_{}_LINKER",
+        triple.to_uppercase().replace(['-', '.'], "_")
+    );
+    if let Some(linker) = env(&var) {
+        return Ok(Some(linker));
+    }
+    let path = root.join(".cargo/config.toml");
+    if !path.exists() {
+        return Ok(None);
+    }
+    match read(&path)?
+        .get("target")
+        .and_then(|t| t.get(triple))
+        .and_then(|t| t.get("linker"))
+    {
+        None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(format!("target.{triple}.linker: bad value")),
+    }
+}
+
 /// Les options de `rustc` ajoutées à chaque unité, comme cargo : celles de
 /// `CARGO_ENCODED_RUSTFLAGS` (séparées par 0x1f), sinon de `RUSTFLAGS`
 /// (séparées par des blancs), sinon de `.cargo/config.toml`. `env` lit
@@ -296,6 +330,21 @@ mod tests {
             )
             .unwrap(),
             ["--cfg", "a b"]
+        );
+    }
+
+    #[test]
+    fn editeur_de_liens() {
+        let nowhere = Path::new("/nulle/part");
+        let none = |_: &str| None;
+        assert_eq!(linker_from(nowhere, "x86_64-unknown-silex", none), Ok(None));
+        let env = |k: &str| {
+            (k == "CARGO_TARGET_X86_64_UNKNOWN_SILEX_LINKER")
+                .then(|| "/toolchain/bin/wild".to_owned())
+        };
+        assert_eq!(
+            linker_from(nowhere, "x86_64-unknown-silex", env),
+            Ok(Some("/toolchain/bin/wild".into()))
         );
     }
 

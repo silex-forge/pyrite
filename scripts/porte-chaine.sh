@@ -20,7 +20,8 @@
 # 7. `rustc` sous Silex : exécutable statique sans chemin de la machine ni
 #    symbole de LLVM,
 #    scénario rustc-silex (scripts/scenario-rustc.sh) avec KVM et sans KVM ;
-#    scénario kernel-crate-on-silex (scripts/scenario-noyau.sh), de même.
+#    scénario kernel-crate-on-silex (scripts/scenario-noyau.sh), de même ;
+#    scénario sbuild-build (scripts/scenario-scripts.sh), de même.
 #
 # Usage : scripts/porte-chaine.sh
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
@@ -92,5 +93,9 @@ scripts/scenario-rustc.sh --sans-kvm
 step "noyau construit sous Silex (kernel-crate-on-silex)"
 scripts/scenario-noyau.sh
 scripts/scenario-noyau.sh --sans-kvm
+
+step "scripts de construction sous Silex (sbuild-build)"
+scripts/scenario-scripts.sh
+scripts/scenario-scripts.sh --sans-kvm
 
 printf '\nporte de la chaîne verte\n'

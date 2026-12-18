@@ -4,9 +4,10 @@
 //!
 //! Le plan garde les chemins de la machine où il a été fait ; tout ce qui
 //! est sous la racine de l'espace de travail est rapporté à la racine
-//! donnée au chargement (sous Silex : `/src`). Un paquet hors de l'espace
-//! de travail (registre, `vendor/`) garde son chemin et ne peut pas encore
-//! être construit (voir [`Package::outside`]).
+//! donnée au chargement (sous Silex : `/src`), `vendor/` compris (sources
+//! remplacées par `cargo vendor`). Un paquet hors de la racine (registre de
+//! l'hôte) garde son chemin et n'est pas construit (voir
+//! [`Package::outside`]).
 //!
 //! La résolution des fonctionnalités de `cargo metadata` n'est pas
 //! reprise : elle unifie celles des dépendances de développement
@@ -74,9 +75,17 @@ pub struct Package {
     pub declared: Vec<Declared>,
     /// Membre de l'espace de travail.
     pub member: bool,
-    /// Hors de la racine de l'espace de travail (registre, `vendor/`) :
+    /// Hors de la racine de l'espace de travail (registre de l'hôte) :
     /// chemins laissés tels quels, construction refusée.
     pub outside: bool,
+    /// Venu d'un registre (`vendor/` compris) : ses lints sont plafonnés
+    /// (`--cap-lints allow`), comme cargo.
+    pub registry: bool,
+    pub version: String,
+    /// Ce que cargo donne à `rustc` dans `CARGO_PKG_*` : (suffixe, valeur).
+    pub metadata: Vec<(&'static str, String)>,
+    /// Clé `links` du manifeste.
+    pub links: Option<String>,
 }
 
 impl Package {
@@ -90,12 +99,12 @@ impl Package {
         })
     }
 
-    /// Le paquet a un script de construction (`build.rs`).
+    /// Le script de construction (`build.rs`) du paquet, s'il en a un.
     #[must_use]
-    pub fn has_build_script(&self) -> bool {
+    pub fn build_script(&self) -> Option<&Target> {
         self.targets
             .iter()
-            .any(|t| t.kinds.iter().any(|k| k == "custom-build"))
+            .find(|t| t.kinds.iter().any(|k| k == "custom-build"))
     }
 }
 
@@ -208,10 +217,39 @@ impl Plan {
                 });
             }
             let member = members.contains(&id);
+            let name = string(p, "name")?;
+            let version = string(p, "version")?;
+            let text = |key: &str| p.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
+            let authors = p
+                .get("authors")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(":")
+                })
+                .unwrap_or_default();
+            let metadata = vec![
+                ("AUTHORS", authors),
+                ("DESCRIPTION", text("description")),
+                ("HOMEPAGE", text("homepage")),
+                ("LICENSE", text("license")),
+                ("LICENSE_FILE", text("license_file")),
+                ("NAME", name.clone()),
+                ("README", text("readme")),
+                ("REPOSITORY", text("repository")),
+                ("RUST_VERSION", text("rust_version")),
+                ("VERSION", version.clone()),
+            ];
+            let registry = p
+                .get("source")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.starts_with("registry+") || s.starts_with("sparse+"));
             packages.insert(
                 id.clone(),
                 Package {
-                    name: string(p, "name")?,
+                    name,
                     id,
                     dir,
                     targets,
@@ -219,6 +257,10 @@ impl Plan {
                     declared,
                     member,
                     outside,
+                    registry,
+                    version,
+                    metadata,
+                    links: p.get("links").and_then(Value::as_str).map(str::to_owned),
                 },
             );
         }
@@ -288,13 +330,13 @@ mod tests {
       "workspace_root": "/h/ws",
       "workspace_members": ["a#0.1.0"],
       "packages": [
-        {"id": "a#0.1.0", "name": "a", "manifest_path": "/h/ws/a/Cargo.toml",
+        {"id": "a#0.1.0", "name": "a", "version": "0.1.0", "manifest_path": "/h/ws/a/Cargo.toml",
          "targets": [{"name": "a", "kind": ["lib"], "crate_types": ["lib"],
                       "edition": "2024", "src_path": "/h/ws/a/src/lib.rs"}],
          "features": {"default": ["x"], "x": []},
          "dependencies": [{"name": "b", "rename": "bee", "kind": null, "optional": false,
                            "uses_default_features": false, "features": ["f"], "target": null}]},
-        {"id": "b#0.1.0", "name": "b", "manifest_path": "/h/ws/b/Cargo.toml",
+        {"id": "b#0.1.0", "name": "b", "version": "0.1.0", "manifest_path": "/h/ws/b/Cargo.toml",
          "targets": [{"name": "b", "kind": ["lib"], "crate_types": ["lib"],
                       "edition": "2021", "src_path": "/h/ws/b/src/lib.rs"},
                      {"name": "build-script-build", "kind": ["custom-build"],
@@ -320,7 +362,8 @@ mod tests {
         assert!(!d.default_features);
         assert_eq!(plan.edge_for(&a.id, d).unwrap().to, "b#0.1.0");
         let b = plan.by_name("b").unwrap();
-        assert!(!b.member && b.has_build_script());
+        assert!(!b.member && b.build_script().is_some());
+        assert_eq!(a.version, "0.1.0");
     }
 
     #[test]

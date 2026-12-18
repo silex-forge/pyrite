@@ -40,6 +40,19 @@ impl Link for Loop {
             .borrow_mut()
             .serve(self.caller, words, data, 1_000, reply))
     }
+
+    /// La poignée donnée est l'étiquette de la dérivation : l'appelant
+    /// qu'elle désigne au service.
+    fn call_taking(
+        &mut self,
+        words: Words,
+        data: &[u8],
+        reply: &mut [u8; DATA_MAX],
+    ) -> Result<(Words, usize, Option<u64>), ()> {
+        let mut server = self.server.borrow_mut();
+        let (words, len) = server.serve(self.caller, words, data, 1_000, reply);
+        Ok((words, len, server.take_given()))
+    }
 }
 
 /// `home` porte `lisezmoi.txt` et `docs/` (vide) ; `system/` est hors
@@ -271,5 +284,49 @@ fn create_or_truncate_without_write_is_refused() {
                 .union(OpenFlags::EXCLUSIVE)
                 .union(OpenFlags::TRUNCATE)
         )
+    );
+}
+
+#[test]
+fn derived_handles_see_only_their_directory_and_rights() {
+    let server = volume();
+    server.borrow_mut().allow_derive();
+    let mut fs = files(&server, 1);
+    fs.make_dir(b"docs/sortie").unwrap();
+    // Le dossier en lecture seule : on y lit, on n'y écrit pas, on n'en
+    // sort pas.
+    let source = fs.derive(b"/", false).unwrap();
+    let mut seen = files(&server, source);
+    assert_eq!(read_all(&mut seen, b"lisezmoi.txt"), b"bonjour");
+    assert!(seen.open(b"neuf.txt", WRITE_NEW).is_err());
+    assert_eq!(
+        seen.derive(b"docs", true),
+        Err(FsError::PermissionDenied),
+        "jamais plus que la poignée d'origine"
+    );
+    // Le dossier de sortie en écriture : seul lui.
+    let out = fs.derive(b"docs/sortie", true).unwrap();
+    let mut written = files(&server, out);
+    let (file, _) = written.open(b"carres.rs", WRITE_NEW).unwrap();
+    written.write(file, 0, b"[0, 1]").unwrap();
+    written.close(file).unwrap();
+    assert_eq!(read_all(&mut fs, b"docs/sortie/carres.rs"), b"[0, 1]");
+    assert_eq!(
+        written.stat_path(b"../../lisezmoi.txt"),
+        Err(FsError::NotFound)
+    );
+    assert_eq!(
+        fs.derive(b"lisezmoi.txt", false),
+        Err(FsError::NotADirectory)
+    );
+    // Rendue, la poignée ne sert plus ; la poignée d'origine ne se rend pas.
+    written.release().unwrap();
+    assert!(files(&server, out).stat_path(b"carres.rs").is_err());
+    assert_eq!(fs.release(), Err(FsError::PermissionDenied));
+    // Un service qui ne dérive pas refuse.
+    let plain = volume();
+    assert_eq!(
+        files(&plain, 1).derive(b"docs", false),
+        Err(FsError::Unsupported)
     );
 }

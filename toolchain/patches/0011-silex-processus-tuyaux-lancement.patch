@@ -694,8 +694,8 @@ index db92e97..8702abc 100644
 +        SpawnError::Loader(b"grant") | SpawnError::Loader(b"grants") => {
 +            io::const_error!(io::ErrorKind::PermissionDenied, "a handle could not be given")
 +        }
-+        SpawnError::Loader(_) => {
-+            io::const_error!(io::ErrorKind::Other, "the loader refused the program")
++        SpawnError::Loader(why) => {
++            io::Error::other(format!("the loader refused the program ({})", String::from_utf8_lossy(why)))
 +        }
 +        SpawnError::Kernel(_) => io::const_error!(io::ErrorKind::Other, "the kernel refused"),
 +    }

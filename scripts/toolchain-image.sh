@@ -108,6 +108,34 @@ rm -rf "$host_build"
     -p basalte-frame-alloc -p basalte-cap --plan sbuild-plan.json \
     --target-dir "$host_build" --rustc "$host_rustc" >/dev/null)
 cp "$host_build/$none/release/deps/"*.rlib "$essais/attendu/"
+
+# `sbuild-build` : l'espace d'essai des scripts de construction
+# (toolchain/sbuild/tests/scripts, `cfg-if` vendu), son plan, et les
+# `.rlib` de la cible faites sur l'hôte par le même `rustc` avec Cranelift,
+# racine renommée `/scripts-src` et dossier de construction `/cible` des
+# deux côtés. Les scripts eux-mêmes sont liés pour Linux : le `rustc` de
+# l'hôte reçoit la std de Linux de l'étape 1 et son éditeur de liens.
+host_sysroot="$root/target/chaine/rustc-hote/lib/rustlib/x86_64-unknown-linux-gnu"
+stage1="target/chaine/src/build/x86_64-unknown-linux-gnu/stage1/lib/rustlib/x86_64-unknown-linux-gnu"
+mkdir -p "$host_sysroot/lib" "$host_sysroot/bin"
+cp "$stage1/lib/"*.rlib "$stage1/lib/"*.rmeta "$host_sysroot/lib/" 2>/dev/null || true
+compgen -G "$host_sysroot/lib/libstd-*.rlib" >/dev/null || {
+    echo "toolchain-image : std de Linux absente de $stage1 (scripts/chaine.sh)" >&2
+    exit 2
+}
+cp -r "$stage1/bin/gcc-ld" "$stage1/bin/rust-lld" "$host_sysroot/bin/"
+scripts_src="$essais/scripts"
+rm -rf "$scripts_src"
+cp -r toolchain/sbuild/tests/scripts "$scripts_src"
+(cd toolchain/sbuild/tests/scripts && "$root/target/sbuild-hote/release/sbuild" plan --target "$none") >"$scripts_src/sbuild-plan.json"
+scripts_build="$root/target/chaine/scripts-hote"
+rm -rf "$scripts_build"
+mkdir -p "$essais/attendu-scripts"
+(cd "$scripts_src" && RUSTC_BOOTSTRAP=1 \
+    RUSTFLAGS="-Zcodegen-backend=cranelift --remap-path-prefix=$PWD=/scripts-src --remap-path-prefix=$scripts_build=/cible" \
+    "$root/target/sbuild-hote/release/sbuild" build --target "$none" --release \
+    --plan sbuild-plan.json --target-dir "$scripts_build" --rustc "$host_rustc" >/dev/null)
+cp "$scripts_build/$none/release/deps/"*.rlib "$essais/attendu-scripts/"
 out="target/chaine/toolchain.img"
 rm -f "$out"
 # Taille : les fichiers en blocs de 4 Kio, un huitième de plus pour les

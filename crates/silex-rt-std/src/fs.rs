@@ -470,6 +470,36 @@ impl<L: Link> Files<L> {
             .map_err(|e| FsError::from_client(&e))
     }
 
+    /// Une poignée du noyau neuve vers ce service, bornée au dossier
+    /// `path` (chemin de son sous-arbre) et à ce qu'il contient, en
+    /// écriture seulement si `write` : à monter dans l'espace de noms d'un
+    /// enfant (`CommandExt::mount`). Jamais plus que la poignée d'où elle
+    /// vient.
+    ///
+    /// # Errors
+    ///
+    /// [`FsError::PermissionDenied`] (écriture demandée sans l'avoir),
+    /// [`FsError::NotADirectory`], [`FsError::NotFound`],
+    /// [`FsError::Unsupported`] (service qui ne dérive pas)…
+    pub fn derive(&mut self, path: &[u8], write: bool) -> Result<u64, FsError> {
+        let path = resolve(path)?;
+        self.client
+            .derive(path.as_bytes(), write)
+            .map_err(|e| FsError::from_client(&e))
+    }
+
+    /// Renonce à la poignée dérivée par laquelle ces fichiers parlent :
+    /// elle, ses copies (chez un enfant) et ce qui en est dérivé cessent
+    /// de servir, et le service reprend sa place.
+    ///
+    /// # Errors
+    ///
+    /// [`FsError::PermissionDenied`] pour une poignée qui n'est pas
+    /// dérivée ; les échecs du transport.
+    pub fn release(&mut self) -> Result<(), FsError> {
+        self.client.release().map_err(|e| FsError::from_client(&e))
+    }
+
     /// Ferme `handle`.
     ///
     /// # Errors

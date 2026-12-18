@@ -1,0 +1,19 @@
+# Espace d'essai des scripts de construction de sbuild : `outil`, bibliothèque
+# de l'hôte employée par le script de `gen` (dépendance de construction, avec
+# une fonctionnalité que la cible n'a pas) ; `gen`, dont le script écrit du
+# code dans OUT_DIR et règle rustc ; `app`, dont le script lit ses
+# fonctionnalités et la cible ; `cfg-if`, venu de crates.io par `vendor/`.
+[workspace]
+resolver = "3"
+members = ["outil", "gen", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
