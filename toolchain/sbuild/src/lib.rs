@@ -13,8 +13,11 @@
 //! mémoire, un verrou par dossier de construction. Pas encore : macros
 //! procédurales, exécutables. Le reste est refusé par un message.
 
+pub mod cfg;
 pub mod features;
 pub mod manifest;
+pub mod memory;
+pub mod native;
 pub mod plan;
 pub mod run;
 pub mod script;

@@ -1,7 +1,7 @@
 [package]
 name = "silex-wild"
 description = "L'éditeur de liens wild (libwild) pour Silex : fichiers lus et écrits par std::fs, sans projection en mémoire, construit pour x86_64-unknown-silex"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

@@ -24,6 +24,16 @@ pub enum Kind {
     ScriptBuild,
     /// Le lancement de ce script ; sa sortie règle la bibliothèque.
     ScriptRun,
+    /// Les essais de la bibliothèque (`--test`), un exécutable.
+    Test,
+}
+
+/// Ce que `rustc` produit pour une unité.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Lib,
+    Bin,
+    Test,
 }
 
 /// Une unité de construction.
@@ -87,6 +97,7 @@ impl Unit {
             Kind::Lib => format!("{}-{}", self.crate_name, self.hash),
             Kind::ScriptBuild => format!("build-{}-{}", self.package, self.hash),
             Kind::ScriptRun => format!("run-{}-{}", self.package, self.hash),
+            Kind::Test => format!("test-{}-{}", self.crate_name, self.hash),
         }
     }
 
@@ -102,7 +113,7 @@ impl Unit {
     pub fn outputs(&self) -> Vec<PathBuf> {
         match self.kind {
             Kind::Lib => vec![self.rlib(), self.rmeta()],
-            Kind::ScriptBuild => vec![self.executable()],
+            Kind::ScriptBuild | Kind::Test => vec![self.executable()],
             Kind::ScriptRun => vec![self.out_dir.clone()],
         }
     }
@@ -128,6 +139,8 @@ pub struct Settings<'a> {
     pub rustflags: &'a [String],
     /// Paquets demandés (`CARGO_PRIMARY_PACKAGE`).
     pub primary: &'a [String],
+    /// Construit aussi les essais des paquets demandés (`sbuild test`).
+    pub test: bool,
     /// Éditeur de liens des unités de la cible (`-C linker`).
     pub target_linker: Option<&'a str>,
     /// Éditeur de liens des unités de l'hôte (scripts de construction).
@@ -295,12 +308,23 @@ impl Ctxs<'_> {
         crate_name: &str,
         edition: &str,
         src: &Path,
-        bin: bool,
+        mode: Mode,
         features: &[&String],
         hash: &str,
         out_dir: &Path,
     ) -> Result<Vec<String>, String> {
-        let profile = self.profile(ctx);
+        // Les essais se déroulent toujours (comme cargo, `panic` ne vaut
+        // pas pour eux).
+        let test_profile;
+        let profile = if mode == Mode::Test {
+            test_profile = Profile {
+                panic_abort: false,
+                ..self.profile(ctx).clone()
+            };
+            &test_profile
+        } else {
+            self.profile(ctx)
+        };
         // Comme cargo : les sources d'un registre (`vendor/`) par leur
         // chemin entier, celles de l'espace rapportées à la racine.
         let src = if pkg.registry {
@@ -314,18 +338,18 @@ impl Ctxs<'_> {
             format!("--edition={edition}"),
             src.display().to_string(),
         ];
-        if bin {
-            args.extend([
+        match mode {
+            Mode::Bin => args.extend([
                 "--crate-type".into(),
                 "bin".into(),
                 "--emit=dep-info,link".into(),
-            ]);
-        } else {
-            args.extend([
+            ]),
+            Mode::Lib => args.extend([
                 "--crate-type".into(),
                 "lib".into(),
                 "--emit=dep-info,metadata,link".into(),
-            ]);
+            ]),
+            Mode::Test => args.push("--emit=dep-info,link".into()),
         }
         args.extend(profile_flags(profile));
         if !pkg.registry {
@@ -333,6 +357,9 @@ impl Ctxs<'_> {
             args.extend(manifest::lint_flags(&manifest_table, &self.root_manifest)?);
         }
         args.extend(assertion_flags(profile));
+        if mode == Mode::Test {
+            args.push("--test".into());
+        }
         for f in features {
             args.push("--cfg".into());
             args.push(format!("feature=\"{f}\""));
@@ -426,7 +453,12 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
             None => {}
         }
         state.insert(key.clone(), false);
-        for (_, to, _) in links(plan, act, key) {
+        // Les dépendances de développement viennent après (elles peuvent
+        // dépendre du paquet lui-même) : seuls les essais en dépendent.
+        for (_, to, _) in links(plan, act, key)
+            .into_iter()
+            .filter(|(k, _, _)| *k != DepKind::Dev)
+        {
             visit(plan, act, &to, state, order)?;
         }
         state.insert(key.clone(), true);
@@ -483,7 +515,7 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
                 .collect();
             let hash = short_hash(
                 &[
-                    &[id.as_str(), "build-script", s.profile.dir][..],
+                    &[pkg.key.as_str(), "build-script", s.profile.dir][..],
                     &feature_list,
                     &dep_hashes,
                 ]
@@ -499,7 +531,7 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
                 "build_script_build",
                 &bs.edition,
                 &bs.src,
-                true,
+                Mode::Bin,
                 &features,
                 &hash,
                 &out_dir,
@@ -527,7 +559,7 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
                 manifest_dir: pkg.dir.clone(),
                 links: pkg.links.clone(),
             });
-            let run_hash = short_hash(&[id.as_str(), "run", s.target, &hash]);
+            let run_hash = short_hash(&[pkg.key.as_str(), "run", s.target, &hash]);
             let run_dir = c
                 .profile_dir(ctx)
                 .join("build")
@@ -567,7 +599,7 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
         };
         let hash = short_hash(
             &[
-                &[id.as_str(), ctx_name, s.profile.dir][..],
+                &[pkg.key.as_str(), ctx_name, s.profile.dir][..],
                 &feature_list,
                 &dep_hashes,
             ]
@@ -580,7 +612,7 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
             &crate_name,
             &lib.edition,
             &lib.src,
-            false,
+            Mode::Lib,
             &features,
             &hash,
             &out_dir,
@@ -615,6 +647,80 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
             manifest_dir: pkg.dir.clone(),
             links: pkg.links.clone(),
         });
+    }
+
+    // Les essais des paquets demandés, après tout le reste.
+    if s.test {
+        let keys: Vec<Key> = act
+            .features
+            .keys()
+            .filter(|k| k.0 == Ctx::Target && s.primary.contains(&plan.packages[&k.1].name))
+            .cloned()
+            .collect();
+        for key in keys {
+            let pkg = &plan.packages[&key.1];
+            let lib_unit = index[&key];
+            let (crate_name, script) = (units[lib_unit].crate_name.clone(), units[lib_unit].script);
+            let lib = pkg
+                .lib()
+                .ok_or_else(|| format!("`{}` has no library", pkg.name))?;
+            let features: Vec<&String> = act.features[&key].iter().collect();
+            let feature_list: Vec<&str> = features.iter().map(|f| f.as_str()).collect();
+            let mut deps: Vec<(usize, String)> = links(plan, act, &key)
+                .iter()
+                .filter(|(k, _, _)| matches!(k, DepKind::Normal | DepKind::Dev))
+                .map(|(_, to, name)| (index[to], name.clone()))
+                .collect();
+            deps.sort_by(|a, b| a.1.cmp(&b.1));
+            deps.dedup();
+            let dep_hashes: Vec<&str> = deps.iter().map(|(u, _)| units[*u].hash.as_str()).collect();
+            let hash = short_hash(
+                &[
+                    &[pkg.key.as_str(), "test", s.target, s.profile.dir][..],
+                    &feature_list,
+                    &dep_hashes,
+                ]
+                .concat(),
+            );
+            let out_dir = c.profile_dir(Ctx::Target).join("deps");
+            let mut args = c.base_args(
+                pkg,
+                Ctx::Target,
+                &crate_name,
+                &lib.edition,
+                &lib.src,
+                Mode::Test,
+                &features,
+                &hash,
+                &out_dir,
+            )?;
+            for (u, name) in &deps {
+                args.push("--extern".into());
+                args.push(format!("{name}={}", units[*u].rlib().display()));
+            }
+            if pkg.registry {
+                args.extend(["--cap-lints".into(), "allow".into()]);
+            }
+            args.extend(s.rustflags.iter().cloned());
+            if let Some(run) = script {
+                deps.push((run, String::new()));
+            }
+            units.push(Unit {
+                kind: Kind::Test,
+                ctx: Ctx::Target,
+                package: pkg.name.clone(),
+                id: pkg.id.clone(),
+                crate_name: crate_name.clone(),
+                hash,
+                deps,
+                script,
+                args,
+                env: rustc_env(&plan.root, pkg, &crate_name, true),
+                out_dir,
+                manifest_dir: pkg.dir.clone(),
+                links: pkg.links.clone(),
+            });
+        }
     }
     Ok(Graph {
         units,

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.17.0 — 2026-12-18 · « sbuild fait son plan et lance les essais »
+
+- **Plan natif** : `sbuild` lit lui-même `Cargo.toml` et `Cargo.lock` (héritage de l'espace de travail, dépendances `workspace = true`, renommages, optionnelles, plateformes `cfg(...)`, sources remplacées par `vendor/`) ; `sbuild plan --native` écrit le même plan que `cargo metadata`. `sbuild build` sans `--plan` ni `sbuild-plan.json` fait le sien. Sources d'un registre absentes (sous Silex, ni `vendor/` ni cache) : le plan se fait, seule une construction qui en a besoin est refusée.
+- **Empreintes indépendantes de la racine** : un paquet de l'espace de travail est nommé par son chemin relatif ; les mêmes noms de fichiers sur l'hôte et sous Silex.
+- **`sbuild test`** : construit les bibliothèques demandées avec leurs dépendances de développement (`--test`, fonctionnalités comprises, `panic` déroulé comme cargo) puis lance chaque exécutable d'essais depuis le dossier de son paquet ; ce qui suit `--` va aux essais. Commandes `rustc` identiques à `cargo test --no-run -v`.
+- **Q8 tranchée** : le déroulement de Cranelift marche ; les essais `#[should_panic]` de `basalte-cap` passent construits par Cranelift.
+- **Scénario `kernel-tests-on-silex`** (`scripts/scenario-essais-noyau.sh`, avec et sans KVM) : sous Silex, `sbuild test` sans plan de l'hôte construit pour Silex et lance les essais de `basalte-frame-alloc` et `basalte-cap`.
+- **Volume de travail `pyrite-workd`** : second exécutable du paquet des services de la chaîne, un volume Ardoise en mémoire de 64 Mio qui accorde `work` en écriture ; le lanceur le monte sous `/work` (`PYRITE_WORK=1` dans `silex-run.sh`, service `work` de 112 Mio). Le volume d'`ardoised` (8 Mio, fixé par Ardoise) ne tient pas les essais construits en release (13 Mio).
+- **`sbuild` se compte** : avant chaque lancement, il retire de son quota sa réserve (image, piles) et le double de son tas (allocateur global qui compte, `sbuild::memory`), ne lance que les unités qui tiennent encore et l'écrit (« Jobs reduced to N (sbuild uses … bytes of …) ») ; un lancement refusé faute de quota (`QuotaExceeded`) pendant que d'autres unités tournent remet l'unité à plus tard avec une unité de moins à la fois (« a launch was refused for lack of quota »). Avant, `-j 2` à 1100 Mio dans 2400 Mio échouait sur « no quota left for the child ». Essai : un quota qui porterait deux unités sans `sbuild` n'en lance qu'une, et la construction passe.
+- **Un seul `silex-as` à la fois** (correctif compilateur 0004) : Cranelift compile les unités de code en parallèle et chacune lançait son assembleur au quota de l'éditeur de liens (`SILEX_CHILD_QUOTA`, le quart de celui de `rustc`), payé sur le quota de `rustc` : à plusieurs à la fois, « no quota left for the child ». `silex-as` est désormais lancé un à la fois, à quota fixe de 64 Mio.
+- Essais : `graphes_aleatoires` (20 espaces de travail tirés au hasard, même plan que `cargo metadata`), `construction_sans_plan`, `registre_absent`, `essais_comme_cargo`.
+- Mesures (`kernel-tests-on-silex`) : plan fait par `sbuild` en 16 s ; `sbuild test` (quinze unités et les deux exécutables d'essais lancés) en 833 s avec KVM, que `sbuild` ait 3400 Mio (deux unités à la fois) ou 2400 Mio (une seule, il le dit), 4816 s sans KVM ; délai du scénario 1800 s avec KVM, 7200 s sans. Porte ordinaire verte ; porte de la chaîne verte en 12 317 s.
+
 ## 0.16.0 — 2026-12-18 · « Des scripts de construction dans leur bac à sable »
 
 - **Scripts de construction** : `sbuild` compile le `build.rs` d'un

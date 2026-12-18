@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.16.0 — des scripts de construction dans leur bac à sable.** Un programme Rust
+**État : 0.17.0 — `sbuild` fait son plan et lance les essais.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -117,7 +117,14 @@ refusée avant tout lancement), prend un verrou sur son dossier de
 construction et lit les sources copiées par `cargo vendor` ; sous Silex,
 chaque script tourne dans un bac à sable — l'espace de travail en
 lecture seule, son `OUT_DIR` en écriture, rien d'autre (scénario
-`sbuild-build`).
+`sbuild-build`). Depuis 0.17.0, `sbuild` fait son plan lui-même à partir
+de `Cargo.toml` et `Cargo.lock` (le même que celui de `cargo metadata`)
+et `sbuild test` construit et lance les essais ; sous Silex, sans rien de
+l'hôte, il construit et lance ceux de `basalte-frame-alloc` et
+`basalte-cap` dans un volume de travail de 64 Mio, `/work` (scénario
+`kernel-tests-on-silex`). `sbuild` compte sa propre mémoire et ne lance
+que les unités que son quota porte encore, et le dit (`Jobs reduced to
+N`).
 
 ## Construire et essayer
 
@@ -150,6 +157,7 @@ de Pyrite demande en plus `cmake`, `ninja`, un compilateur C++ et
 | `scripts/chaine.sh [--pose \| --rustc \| --essais]` | la chaîne de Pyrite : archive de sources 1.96.0 vérifiée et corrigée sous `target/chaine`, `x.py build` de `library` (hôte et Silex) et de `cargo`, liée à rustup sous le nom `pyrite` ; avec `--rustc`, `rustc` pour Silex (Cranelift, statique) dans `target/chaine/rustc-silex/bin/rustc` ; avec `--essais`, `x.py test library/std` sous Silex |
 | `scripts/scenario-rustc.sh [--sans-kvm]` | scénario `rustc-silex` : le `rustc` pour Silex sous QEMU (`-vV`, `--print cfg`, analyse d'un fichier lu au service d'Ardoise), puis `exemples/compilation` qui écrit `/bonjour.rs`, le fait compiler et lier par `/toolchain/bin/rustc` et `/toolchain/bin/wild`, et lance `/bonjour` ; puis une macro procédurale maison et la crate qui la dérive, les macros qui paniquent, bouclent, lisent des fichiers ou bavardent, et une crate avec `asm!` et `global_asm!` assemblés par `/toolchain/bin/silex-as` |
 | `scripts/scenario-noyau.sh [--sans-kvm]` | scénario `kernel-crate-on-silex` : `exemples/noyau` lance `/toolchain/bin/sbuild` sous Silex, qui construit `basalte-frame-alloc` et `basalte-cap` (douze bibliothèques pour `x86_64-unknown-none`) ; chaque `.rlib` comparée à l'octet à celle du `rustc` de l'hôte avec Cranelift (`target/chaine/rustc-hote`), puis une seconde passe qui ne refait rien |
+| `scripts/scenario-essais-noyau.sh [--sans-kvm]` | scénario `kernel-tests-on-silex` : `exemples/essais-noyau` lance `sbuild plan --native` puis `sbuild test --release -p basalte-frame-alloc -p basalte-cap` sous Silex sur Basalte entier (sources seules), dans `/work` ; essais passés |
 | `scripts/scenario-scripts.sh [--sans-kvm]` | scénario `sbuild-build` : `exemples/scripts` lance `/toolchain/bin/sbuild` sous Silex sur l'espace d'essai des scripts de construction : refus `quota.memory` sans rien lancer, `-j 4` ramené par la mémoire, sept unités dont deux `build.rs` lancés dans leur bac à sable (vu de l'intérieur), `.rlib` identiques à celles de l'hôte, seconde passe sans rien |
 | `scripts/toolchain-image.sh` | volume Ardoise de la chaîne sous Silex (`target/chaine/toolchain.img`) : `toolchain/bin/rustc`, `toolchain/bin/wild` et `toolchain/bin/silex-as` (construits ici) et la `std` de la cible, servi en lecture seule par `pyrite-toolchaind` (`services/`) ; `PYRITE_TOOLCHAIN=1 scripts/silex-run.sh …` le monte sous `/toolchain` |
 | `PYRITE_CHAINE=1 scripts/std.sh …` | la même chose que `scripts/std.sh`, par la chaîne de Pyrite (`cargo +pyrite`, cible intégrée, sans `RUSTC_BOOTSTRAP`) ; vaut aussi pour `scenario.sh`, `essais.sh`, `essais-tous.sh`, `cible.sh` |

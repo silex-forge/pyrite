@@ -74,3 +74,4 @@ CARGO_TARGET_DIR="$root/target/pyrite-services" \
     cargo build --manifest-path services/pyrite-toolchaind/Cargo.toml --locked --release \
     --target x86_64-unknown-none
 echo "pyrite-toolchaind : target/pyrite-services/x86_64-unknown-none/release/pyrite-toolchaind"
+echo "pyrite-workd : target/pyrite-services/x86_64-unknown-none/release/pyrite-workd"

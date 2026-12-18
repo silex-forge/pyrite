@@ -793,6 +793,77 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   éditeur de liens (`gcc-ld`, `rust-lld`), pour lier les scripts sur
   l'hôte.
 
+### 11.10 Plan natif et `sbuild test` (0.17.0)
+
+- **Plan natif** (`src/native.rs`) : `sbuild` lit le `Cargo.toml` de la
+  racine, ses membres, leurs dépendances de chemin et `Cargo.lock`, et
+  écrit un plan de la forme de `cargo metadata` (paquets, cibles
+  `lib` et `custom-build`, dépendances avec leur sorte, leur plateforme
+  et leur nom d'`extern`, résolution). Les champs hérités
+  (`version.workspace = true`…) et les dépendances `workspace = true`
+  (fonctionnalités ajoutées, `optional` du membre) suivent cargo. Une
+  dépendance de registre est cherchée dans `vendor/` (remplacement de
+  source de `.cargo/config.toml`) puis dans le cache de `$CARGO_HOME` ;
+  absente (sous Silex), le paquet reste dans le plan sans source, et
+  seule une construction qui en a besoin est refusée (« outside the
+  workspace »). Une dépendance optionnelle n'est résolue que si
+  `Cargo.lock` la porte pour ce paquet. Les dépendances de développement
+  ne sont suivies que pour les membres. Les conditions `cfg(...)` sont
+  évaluées par `src/cfg.rs` d'après `rustc --print cfg`.
+- **Preuve sur l'hôte** : le plan natif, normalisé, égale celui de
+  `cargo metadata` sur l'espace d'essai, l'espace des scripts, Basalte
+  entier et vingt espaces de travail tirés au hasard (dépendances de
+  toutes sortes, renommages, optionnelles, plateformes, `build.rs`,
+  `links`, `cfg-if` vendu un tirage sur deux) : 264 entrées identiques.
+- **Empreintes** : un paquet de chemin est nommé par
+  `path+file://.` suivi de son chemin relatif : l'empreinte de nommage ne
+  dépend plus de la racine où le plan a été fait. Mêmes noms de
+  fichiers avec le plan natif ou celui de cargo.
+- **`sbuild test`** : les paquets demandés comptent leurs dépendances de
+  développement (résolution comprise : `essai-b` reçoit `dev` par la
+  dépendance de développement d'`essai-a`). Une unité d'essais par paquet,
+  après les autres : même source que la bibliothèque, `--test`, sans
+  `--crate-type`, `--emit=dep-info,link`, `--extern` vers les `.rlib` des
+  dépendances normales et de développement. `panic` est déroulé pour
+  toute la construction, comme cargo. Les exécutables sont lancés l'un
+  après l'autre depuis le dossier de leur paquet, sortie vers celle de
+  `sbuild`, avec les quotas de mémoire des unités ; un échec est rapporté
+  par paquet. Commandes `rustc` identiques à `cargo test --no-run -v`
+  (essai `essais_comme_cargo`).
+- **Q8** : le déroulement de Cranelift fonctionne. Les 247 essais de
+  `basalte-cap` (dont un `#[should_panic]`) et les 32 de
+  `basalte-frame-alloc` passent construits par le `rustc` de l'hôte avec
+  Cranelift ; sous Silex, scénario `kernel-tests-on-silex`.
+- **Mémoire de `sbuild` comptée** : sous Silex, le quota d'un enfant est
+  pris sur celui du parent ; `sbuild` à 2400 Mio avec deux unités de
+  1100 Mio échouait (« no quota left for the child ») parce que sa réserve
+  fixe (64 Mio) ne couvrait pas son tas (plan de 35 paquets, graphe).
+  L'exécutable `sbuild` compte désormais son tas (allocateur global
+  `sbuild::memory::Counting`), et l'ordonnanceur, avant chaque lancement,
+  ne garde que les unités qui tiennent dans `budget − (réserve + 2 × tas)`
+  et écrit « Jobs reduced to N » quand il en lance moins que `-j`. Un
+  lancement refusé (`QuotaExceeded`) pendant que d'autres tournent remet
+  l'unité à plus tard et baisse le nombre d'unités à la fois ; refusé
+  sans autre unité en cours, c'est un échec. Le noyau sait lire le compte
+  d'un processus (`process_status`, `PROCESS_STATUS_ACCOUNT`), mais `std`
+  ne l'offre pas encore : le compte du tas suffit à `sbuild`.
+- **Assembleur et quota de `rustc`** : Cranelift compile les unités de
+  code d'une crate en parallèle (le jobserver par défaut de `rustc` a 32
+  jetons), et chaque unité qui a de l'assembleur lance `silex-as`. Au
+  quota par défaut des enfants de `rustc` (`SILEX_CHILD_QUOTA`, prévu pour
+  l'éditeur de liens), plusieurs assembleurs à la fois épuisaient le
+  quota de `rustc`. Le correctif 0004 les sérialise (verrou global) et
+  donne à chacun 64 Mio.
+- **Volume de travail** : construits en release, les essais du noyau
+  occupent 13 Mio, plus que le volume en mémoire d'`ardoised` (8 Mio,
+  fixé par Ardoise). `pyrite-workd`, second exécutable du paquet
+  `pyrite-toolchaind`, sert un volume Ardoise en mémoire de 64 Mio qui
+  n'accorde que `work`, en écriture ; le lanceur monte son troisième
+  point d'accès sous `/work`. `silex-run.sh` l'ajoute avec
+  `PYRITE_WORK=1` (service `work`, 112 Mio, capacités `receive+tag` et
+  `log`). Le volume disparaît avec le système : il ne sert qu'aux
+  constructions, pas à garder des fichiers.
+
 ## 12. Laissé aux plans
 
 - Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.

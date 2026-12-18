@@ -8,7 +8,7 @@
 [package]
 name = "pyrite-toolchaind"
 description = "Service de fichiers de la chaîne de Pyrite sous Silex : la std de la cible servie en lecture seule"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.96"
@@ -17,6 +17,13 @@ publish = false
 [[bin]]
 name = "pyrite-toolchaind"
 path = "src/main.rs"
+test = false
+bench = false
+
+# Le volume de travail en mémoire (64 Mio) où `sbuild` écrit sous Silex.
+[[bin]]
+name = "pyrite-workd"
+path = "src/bin/pyrite-workd.rs"
 test = false
 bench = false
 

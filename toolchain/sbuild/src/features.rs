@@ -37,6 +37,9 @@ pub struct Activation {
     pub deps: BTreeMap<Key, BTreeSet<usize>>,
     /// `x?/f` en attente de `x`, par paquet : (nom local, fonctionnalité).
     weak: BTreeMap<Key, Vec<(String, String)>>,
+    /// Paquets dont les dépendances de développement comptent (essais
+    /// demandés par `sbuild test`).
+    dev: std::collections::BTreeSet<Key>,
 }
 
 /// Ce que l'on demande d'un paquet racine.
@@ -45,6 +48,8 @@ pub struct Request {
     pub package: String,
     pub features: Vec<String>,
     pub default_features: bool,
+    /// Ses essais aussi : ses dépendances de développement comptent.
+    pub dev: bool,
 }
 
 /// Résout les fonctionnalités et les dépendances à partir de `roots`
@@ -57,6 +62,9 @@ pub fn resolve(plan: &Plan, roots: &[Request]) -> Result<Activation, String> {
     let mut act = Activation::default();
     for r in roots {
         let key = (Ctx::Target, plan.by_name(&r.package)?.id.clone());
+        if r.dev {
+            act.dev.insert(key.clone());
+        }
         activate_package(plan, &mut act, &key)?;
         if r.default_features {
             activate_default(plan, &mut act, &key)?;
@@ -98,11 +106,12 @@ fn activate_package(plan: &Plan, act: &mut Activation, key: &Key) -> Result<(), 
     }
     act.features.insert(key.clone(), BTreeSet::new());
     act.deps.insert(key.clone(), BTreeSet::new());
+    let dev = act.dev.contains(key);
     let required: Vec<usize> = plan.packages[&key.1]
         .declared
         .iter()
         .enumerate()
-        .filter(|(_, d)| counts(d) && !d.optional)
+        .filter(|(_, d)| (counts(d) || dev) && !d.optional)
         .map(|(i, _)| i)
         .collect();
     for i in required {
@@ -346,6 +355,7 @@ mod tests {
                 package: "a".into(),
                 features: vec![],
                 default_features: true,
+                dev: false,
             }],
         )
         .unwrap();
@@ -364,6 +374,7 @@ mod tests {
                 package: "a".into(),
                 features: vec!["plus".into()],
                 default_features: true,
+                dev: false,
             }],
         )
         .unwrap();
@@ -380,6 +391,7 @@ mod tests {
                 package: "a".into(),
                 features: vec!["plus".into()],
                 default_features: false,
+                dev: false,
             }],
         )
         .unwrap();
@@ -396,6 +408,7 @@ mod tests {
                 package: "a".into(),
                 features: vec!["nulle".into()],
                 default_features: true,
+                dev: false,
             }],
         )
         .unwrap_err();
@@ -442,6 +455,7 @@ mod tests {
                 package: "a".into(),
                 features: vec![],
                 default_features: true,
+                dev: false,
             }],
         )
         .unwrap();

@@ -67,6 +67,10 @@ pub struct Target {
 #[derive(Clone, Debug)]
 pub struct Package {
     pub id: String,
+    /// L'identifiant sans la racine où le plan a été fait
+    /// (`path+file://./lib/cap#…`) : les empreintes de nommage en viennent,
+    /// et ne dépendent ni de la machine ni du dossier.
+    pub key: String,
     pub name: String,
     /// Dossier du paquet, rapporté à la racine de l'espace de travail.
     pub dir: PathBuf,
@@ -246,10 +250,16 @@ impl Plan {
                 .get("source")
                 .and_then(Value::as_str)
                 .is_some_and(|s| s.starts_with("registry+") || s.starts_with("sparse+"));
+            let key = id.replacen(
+                &format!("path+file://{}", old_root.display()),
+                "path+file://.",
+                1,
+            );
             packages.insert(
                 id.clone(),
                 Package {
                     name,
+                    key,
                     id,
                     dir,
                     targets,
@@ -364,6 +374,8 @@ mod tests {
         let b = plan.by_name("b").unwrap();
         assert!(!b.member && b.build_script().is_some());
         assert_eq!(a.version, "0.1.0");
+        // La clé des empreintes ne garde rien de la racine de l'hôte.
+        assert!(!a.key.contains("/h/ws"), "{}", a.key);
     }
 
     #[test]

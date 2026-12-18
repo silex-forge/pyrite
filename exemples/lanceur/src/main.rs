@@ -14,6 +14,8 @@
 //!   `pyrite-toolchaind`, quand `PYRITE_TOOLCHAIN` le demande), il la
 //!   monte sous `/toolchain` dans l'espace de noms de `test`, que `test`
 //!   transmet à ses propres enfants.
+//! - S'il en a une troisième (le volume de travail, `pyrite-workd`, quand
+//!   `PYRITE_WORK` le demande), il la monte sous `/work` de même.
 //! - Il recopie leurs lignes au journal **au débit que lui accorde le
 //!   manifeste de l'exécuteur** (`log:rate=8K` depuis Basalte 0.14.0 : une
 //!   rafale de 16 Kio, puis 8 Kio par seconde, chaque ligne coûtant sa
@@ -44,6 +46,9 @@ const CHILD_QUOTA: u64 = 128 << 20;
 /// Où le programme essayé voit la deuxième capacité `endpoint:` du
 /// lanceur, s'il en a une : le service de la chaîne (`pyrite-toolchaind`).
 const TOOLCHAIN: &str = "/toolchain";
+
+/// Où il voit la troisième : le volume de travail (`pyrite-workd`).
+const WORK: &str = "/work";
 
 /// Droits du point d'appel monté : appeler, et le redonner.
 const SEND: u64 = 16;
@@ -144,6 +149,9 @@ fn main() {
     let mut command = Command::new("test");
     if let Some(toolchain) = std::os::silex::env::endpoints().nth(1) {
         command.mount(TOOLCHAIN, toolchain, SEND | DUPLICATE);
+    }
+    if let Some(work) = std::os::silex::env::endpoints().nth(2) {
+        command.mount(WORK, work, SEND | DUPLICATE);
     }
     let child = command
         .args(args)

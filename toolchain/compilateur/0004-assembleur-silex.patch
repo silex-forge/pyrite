@@ -30,16 +30,28 @@
              target: match &tcx.sess.opts.target_triple {
                  rustc_target::spec::TargetTuple::TargetTuple(triple) => triple.clone(),
                  rustc_target::spec::TargetTuple::TargetJson { path_for_rustdoc, .. } => {
-@@ -204,6 +207,35 @@
+@@ -204,6 +207,47 @@
          ".asm",
      );
  
 +    // Silex : ni `as` ni LLVM ; l'assembleur de Silex, `silex-as`, dans
 +    // le dossier `bin` de la racine de la chaîne (`/toolchain/bin`), lit le
 +    // texte sur son entrée (syntaxe Intel de GNU as) et écrit l'objet.
++    // Les unités de code sont compilées en parallèle et chaque enfant est
++    // payé sur le quota de `rustc` : un seul `silex-as` à la fois, à quota
++    // fixe (64 Mio), et non autant que d'unités au quota de l'éditeur de
++    // liens (`SILEX_CHILD_QUOTA`).
 +    if cfg!(target_os = "silex") {
++        static ASSEMBLER: std::sync::Mutex<()> = std::sync::Mutex::new(());
++        let _one = ASSEMBLER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 +        let assembler = config.sysroot.join("bin").join("silex-as");
-+        let mut child = Command::new(&assembler)
++        let mut command = Command::new(&assembler);
++        #[cfg(target_os = "silex")]
++        {
++            use std::os::silex::process::CommandExt;
++            command.quota(64 << 20);
++        }
++        let mut child = command
 +            .arg("-o")
 +            .arg(&global_asm_object_file)
 +            .stdin(Stdio::piped())

@@ -136,6 +136,14 @@ mkdir -p "$essais/attendu-scripts"
     "$root/target/sbuild-hote/release/sbuild" build --target "$none" --release \
     --plan sbuild-plan.json --target-dir "$scripts_build" --rustc "$host_rustc" >/dev/null)
 cp "$scripts_build/$none/release/deps/"*.rlib "$essais/attendu-scripts/"
+
+# `kernel-tests-on-silex` : l'espace de travail de Basalte entier, sources
+# seules (ni plan, ni `target/`, ni `.git`) : `sbuild` y fait son plan.
+complet="$essais/basalte-complet"
+rm -rf "$complet"
+mkdir -p "$complet"
+tar -C target/basalte --exclude=./target --exclude=./.git --exclude=./docs -cf - . |
+    tar -C "$complet" -xf -
 out="target/chaine/toolchain.img"
 rm -f "$out"
 # Taille : les fichiers en blocs de 4 Kio, un huitième de plus pour les

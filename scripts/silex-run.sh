@@ -119,6 +119,30 @@ restart = 5/30s
     run_caps="endpoint:fs+give, endpoint:toolchain+give, log:rate=8K+give, boot-image"
     run_after="fs, toolchain"
 fi
+# Le volume de travail (PYRITE_WORK=1, avec PYRITE_TOOLCHAIN=1) :
+# `pyrite-workd`, 64 Mio en mémoire, monté par le lanceur sous `/work`.
+if [[ "${PYRITE_WORK:-0}" == 1 ]]; then
+    [[ "${PYRITE_TOOLCHAIN:-0}" == 1 ]] || {
+        echo "silex-run : PYRITE_WORK demande PYRITE_TOOLCHAIN" >&2
+        exit 101
+    }
+    workd="$root/target/pyrite-services/x86_64-unknown-none/release/pyrite-workd"
+    [[ -f "$workd" ]] || {
+        echo "silex-run : $workd manque (scripts/ardoise.sh --build)" >&2
+        exit 101
+    }
+    toolchain_programs+=(--program "pyrite-workd=$workd")
+    toolchain_service+="
+[work]
+source = boot:pyrite-workd
+caps = [receive+tag, log]
+quota = 112M
+priority = service
+restart = 5/30s
+"
+    run_caps="endpoint:fs+give, endpoint:toolchain+give, endpoint:work+give, log:rate=8K+give, boot-image"
+    run_after="fs, toolchain, work"
+fi
 cat >"$work/run.silex" <<MANIFEST
 # Exécuteur de Pyrite : \`pyrite-lanceur\` lance \`test\` (scripts/silex-run.sh).
 [system]

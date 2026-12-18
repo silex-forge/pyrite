@@ -115,7 +115,12 @@ fn commands(lines: impl Iterator<Item = String>) -> BTreeMap<String, Vec<String>
         let Some(name) = value("--crate-name") else {
             continue;
         };
-        let key = format!("{} {name}", value("--out-dir").unwrap_or_default());
+        let test = if args.iter().any(|w| w == "--test") {
+            " (test)"
+        } else {
+            ""
+        };
+        let key = format!("{} {name}{test}", value("--out-dir").unwrap_or_default());
         assert!(map.insert(key.clone(), args).is_none(), "{key} twice");
     }
     map
@@ -524,4 +529,101 @@ fn scripts_de_construction() {
         &["--memory", &mib(600), "--job-memory", &mib(600)],
     );
     assert!(!ok && text.contains("quota.memory: "), "{text}");
+
+    // sbuild se compte : un quota qui porterait deux unités sans lui n'en
+    // porte qu'une avec son tas, et la construction passe avec une seule
+    // unité à la fois, le journal le dit.
+    let (ok, text) = sbuild(
+        &ws,
+        &plan,
+        &t,
+        &[
+            "-j",
+            "8",
+            "--memory",
+            &mib(64 + 2 * 600),
+            "--job-memory",
+            &mib(600),
+        ],
+    );
+    assert!(ok && text.contains("Jobs 2 (of 8;"), "{text}");
+    assert!(text.contains("Jobs reduced to 1 (sbuild uses "), "{text}");
+    assert!(!text.contains("no quota left"), "{text}");
+}
+
+/// Le triplet de l'hôte.
+fn host() -> String {
+    let out = Command::new("rustc").arg("-vV").output().unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .unwrap()
+        .to_owned()
+}
+
+/// `sbuild test` : pour l'hôte, mêmes commandes `rustc` que `cargo test
+/// --no-run -v` (bibliothèques, essais `--test` avec les dépendances de
+/// développement et leurs fonctionnalités), puis les essais lancés.
+#[test]
+fn essais_comme_cargo() {
+    let dir = scratch("essais");
+    let ws = dir.join("espace");
+    copy(&manifest_dir().join("tests/espace"), &ws);
+    let host = host();
+    let plan = dir.join("plan.json");
+    let out = Command::new(env!("CARGO_BIN_EXE_sbuild"))
+        .current_dir(&ws)
+        .args(["plan", "--target", &host])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    fs::write(&plan, out.stdout).unwrap();
+    let t = dir.join("t");
+    let cargo_out = clean_cargo()
+        .current_dir(&ws)
+        .args([
+            "test",
+            "--no-run",
+            "-v",
+            "--color",
+            "never",
+            "--offline",
+            "--locked",
+        ])
+        .args(["--target", &host, "--target-dir"])
+        .arg(&t)
+        .args(["-p", "essai-a", "-p", "essai-c"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&cargo_out.stderr).into_owned();
+    assert!(cargo_out.status.success(), "{text}");
+    let expected = running(&text);
+    fs::remove_dir_all(&t).unwrap();
+    let ours = Command::new(env!("CARGO_BIN_EXE_sbuild"))
+        .current_dir(&ws)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .args(["test", "-v", "--target", &host, "--plan"])
+        .arg(&plan)
+        .arg("--target-dir")
+        .arg(&t)
+        .args(["-p", "essai-a", "-p", "essai-c", "--", "--quiet"])
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&ours.stdout).into_owned() + &String::from_utf8_lossy(&ours.stderr);
+    assert!(ours.status.success(), "{text}");
+    let got = running(&text);
+    assert_eq!(
+        got.keys().collect::<Vec<_>>(),
+        expected.keys().collect::<Vec<_>>(),
+        "units"
+    );
+    for (unit, args) in &expected {
+        assert_eq!(&got[unit], args, "{unit}");
+    }
+    assert!(
+        text.contains("Finished 2 test executables, all passed"),
+        "{text}"
+    );
 }

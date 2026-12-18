@@ -24,3 +24,11 @@ pures sur Silex **en distinguant** les tests `#[should_panic]`
 4. `xtask-on-silex` ; temps comparé à l'hôte (< 3× le temps Cranelift
    hôte, É5 10). (0.10.4)
 5. Manuel, version 0.11.0.
+
+**État (0.17.0)** : tâches 1 et 3 faites (conception 11.10). `sbuild`
+fait son plan sans cargo (plan natif égal à `cargo metadata` sur Basalte
+entier et vingt graphes tirés au hasard) ; Q8 tranchée, le déroulement de
+Cranelift marche ; `sbuild test` lance sous Silex les essais de
+`basalte-frame-alloc` et `basalte-cap` (scénario `kernel-tests-on-silex`).
+Restent les tâches 2 et 4 : `xtask` appartient à Basalte, son portage
+pour Silex se fait dans le dépôt de Basalte.

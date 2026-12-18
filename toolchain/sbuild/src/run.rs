@@ -24,6 +24,7 @@ use std::sync::mpsc;
 use onyx_crypto::digest::Sha256Stream;
 
 use crate::features::Ctx;
+use crate::memory;
 use crate::script::{self, Output};
 use crate::units::{Graph, Kind, Unit};
 
@@ -148,6 +149,25 @@ pub struct Build<'a> {
     /// Sous Silex, celui que `rustc` donne à ses propres enfants (éditeur
     /// de liens, assembleur, macros), par `SILEX_CHILD_QUOTA`.
     pub link_memory: u64,
+    /// Ce dont `sbuild` dispose en tout (`--memory`), s'il est borné.
+    pub budget: Option<u64>,
+    /// Ce que `sbuild` garde pour son image et ses piles (`--reserve`) ;
+    /// son tas est compté à part ([`crate::memory`]).
+    pub reserve: u64,
+}
+
+/// Début de l'erreur d'un lancement refusé faute de quota : l'ordonnanceur
+/// remet l'unité à plus tard et lance moins d'unités à la fois.
+pub const NO_QUOTA: &str = "quota.memory: no quota left to run ";
+
+/// L'erreur d'un lancement de `what` ; un refus faute de quota commence
+/// par [`NO_QUOTA`].
+fn spawn_error(what: &Path, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::QuotaExceeded {
+        format!("{NO_QUOTA}`{}`: {e}", what.display())
+    } else {
+        format!("cannot run `{}`: {e}", what.display())
+    }
 }
 
 /// Borne la mémoire d'un enfant : sous Silex, son quota (`job`) et celui
@@ -192,13 +212,17 @@ pub fn host_of(version: &str) -> String {
         .to_owned()
 }
 
-fn rustc_output(rustc: &Path, args: &[&str], job: u64) -> Result<String, String> {
+/// Ce que `rustc args` écrit, lancé sous le quota `job` (0 : celui par
+/// défaut).
+///
+/// # Errors
+///
+/// `rustc` introuvable ou en échec.
+pub fn rustc_output(rustc: &Path, args: &[&str], job: u64) -> Result<String, String> {
     let mut cmd = Command::new(rustc);
     cmd.args(args);
     limit(&mut cmd, job, job / 4);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("cannot run `{}`: {e}", rustc.display()))?;
+    let out = cmd.output().map_err(|e| spawn_error(rustc, &e))?;
     if !out.status.success() {
         return Err(format!(
             "`{} {}` failed: {}",
@@ -376,14 +400,35 @@ impl Build<'_> {
         let mut started = vec![false; n];
         let mut failure: Option<String> = None;
         let mut running = 0usize;
+        // Unités à la fois : `-j`, puis ce que le quota porte encore,
+        // `sbuild` compté ; `cap` baisse après un lancement refusé.
+        let mut cap = self.jobs.max(1);
+        let mut said = cap;
         let (tx, rx) = mpsc::channel::<(usize, Result<(Done, Vec<String>), String>)>();
         std::thread::scope(|scope| {
             loop {
                 // Lance ce qui est prêt, tant qu'il y a de la place.
                 if failure.is_none() {
+                    let own = memory::own(self.reserve, memory::heap_in_use());
+                    let allowed = cap.min(memory::fit(self.budget, own, self.job_memory));
+                    if allowed < said && allowed > 0 {
+                        said = allowed;
+                        let _ = writeln!(
+                            out,
+                            "        Jobs reduced to {allowed} (sbuild uses {own} bytes of {})",
+                            self.budget.unwrap_or(0)
+                        );
+                    }
+                    if allowed == 0 && running == 0 {
+                        failure = Some(format!(
+                            "quota.memory: one job needs {} bytes, sbuild uses {own} of {}",
+                            self.job_memory,
+                            self.budget.unwrap_or(0)
+                        ));
+                    }
                     #[allow(clippy::needless_range_loop)]
                     for i in 0..n {
-                        if running >= self.jobs.max(1) {
+                        if running >= allowed || failure.is_some() {
                             break;
                         }
                         let ready = !started[i]
@@ -428,6 +473,19 @@ impl Build<'_> {
                         }
                         done[i] = Some(d);
                     }
+                    // Refusé faute de quota pendant que d'autres tournent :
+                    // l'unité attend, et moins d'unités à la fois.
+                    Err(e) if e.starts_with(NO_QUOTA) && running > 0 && failure.is_none() => {
+                        started[i] = false;
+                        cap = running;
+                        if cap < said {
+                            said = cap;
+                            let _ = writeln!(
+                                out,
+                                "        Jobs reduced to {cap} (a launch was refused for lack of quota)"
+                            );
+                        }
+                    }
                     Err(e) => {
                         failure.get_or_insert(e);
                     }
@@ -459,6 +517,49 @@ impl Build<'_> {
         Ok(text)
     }
 
+    /// Lance les essais construits (`sbuild test`), l'un après l'autre,
+    /// depuis le dossier de leur paquet, avec `args` ; leur sortie va à
+    /// celle de `sbuild`.
+    ///
+    /// # Errors
+    ///
+    /// Un exécutable d'essais introuvable ou en échec.
+    pub fn run_tests(
+        &self,
+        graph: &Graph,
+        args: &[String],
+        out: &mut dyn std::io::Write,
+    ) -> Result<usize, String> {
+        let mut failed = Vec::new();
+        let mut ran = 0;
+        for u in graph.units.iter().filter(|u| u.kind == Kind::Test) {
+            let exe = self.root.join(u.executable());
+            writeln!(
+                out,
+                "     Running tests of {} ({})",
+                u.package,
+                exe.display()
+            )
+            .map_err(|e| e.to_string())?;
+            let _ = out.flush();
+            let mut cmd = Command::new(&exe);
+            cmd.args(args)
+                .current_dir(self.root.join(&u.manifest_dir))
+                .envs(u.env.iter().map(|(k, v)| (k, v)));
+            limit(&mut cmd, self.job_memory, self.link_memory);
+            let status = cmd.status().map_err(|e| spawn_error(&exe, &e))?;
+            ran += 1;
+            if !status.success() {
+                failed.push(format!("`{}` ({status})", u.package));
+            }
+        }
+        if failed.is_empty() {
+            Ok(ran)
+        } else {
+            Err(format!("tests failed: {}", failed.join(", ")))
+        }
+    }
+
     /// Où l'exécutable d'un script compilé est lancé.
     fn script_executable(&self, graph: &Graph, run: &Unit) -> PathBuf {
         let build = run.script.map(|b| &graph.units[b]);
@@ -482,7 +583,7 @@ impl Build<'_> {
     ) -> Result<Done, String> {
         let u = &graph.units[i];
         match u.kind {
-            Kind::Lib | Kind::ScriptBuild => self.compile(graph, cx, u, inputs, lines),
+            Kind::Lib | Kind::ScriptBuild | Kind::Test => self.compile(graph, cx, u, inputs, lines),
             Kind::ScriptRun => self.run_script(graph, cx, u, inputs, lines),
         }
     }
@@ -497,7 +598,10 @@ impl Build<'_> {
     ) -> Result<Done, String> {
         let mut args = u.args.clone();
         let mut env = u.env.clone();
-        if let Some(run) = u.script.filter(|_| u.kind == Kind::Lib) {
+        if let Some(run) = u
+            .script
+            .filter(|_| matches!(u.kind, Kind::Lib | Kind::Test))
+        {
             let output = inputs
                 .get(&run)
                 .and_then(|d| d.output.clone())
@@ -560,14 +664,12 @@ impl Build<'_> {
             .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(self.root);
         limit(&mut cmd, self.job_memory, self.link_memory);
-        let status = cmd
-            .status()
-            .map_err(|e| format!("cannot run `{}`: {e}", self.rustc.display()))?;
+        let status = cmd.status().map_err(|e| spawn_error(self.rustc, &e))?;
         if !status.success() {
-            let what = if u.kind == Kind::ScriptBuild {
-                "the build script of "
-            } else {
-                ""
+            let what = match u.kind {
+                Kind::ScriptBuild => "the build script of ",
+                Kind::Test => "the tests of ",
+                _ => "",
             };
             return Err(format!(
                 "could not compile {what}`{}` ({status})",
@@ -724,9 +826,7 @@ impl Build<'_> {
             .stdin(Stdio::null());
         limit(&mut cmd, self.job_memory, self.link_memory);
         let _held = sandbox::confine(&mut cmd, self.root, &out_dir)?;
-        let result = cmd
-            .output()
-            .map_err(|e| format!("cannot run `{}`: {e}", exe.display()))?;
+        let result = cmd.output().map_err(|e| spawn_error(&exe, &e))?;
         let text = String::from_utf8_lossy(&result.stdout).into_owned();
         if !result.status.success() {
             return Err(format!(
