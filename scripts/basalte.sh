@@ -63,6 +63,13 @@ for patch in toolchain/amont/basalte-*.patch; do
     fi
 done
 
+# Les crates de registre que porte le Cargo.lock de Basalte, dans le cache
+# de cargo : depuis Basalte 0.11.0 il nomme `rustc-std-workspace-core`
+# (crates.io, fonctionnalité `rustc-dep-of-std`), et cargo l'exige dès
+# qu'il lit ce verrou, même `--offline` (`cargo metadata` de l'essai
+# `basalte` de sbuild, porte de la CI au CARGO_HOME vide).
+cargo fetch -q --locked --manifest-path target/basalte/Cargo.toml
+
 [[ "${1:-}" == "--build" ]] || exit 0
 
 stamp=target/basalte/target/pyrite-rev

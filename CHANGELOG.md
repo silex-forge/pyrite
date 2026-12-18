@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.1 — 2026-12-18 · « Basalte cherché avant l'essai »
+
+- **CI rouge de la 0.17.0** (porte de qualité sans KVM) : l'essai `basalte` de `sbuild` (`tests/native.rs`) lance `cargo metadata --locked --offline` sur la copie de Basalte ; depuis Basalte 0.11.0, son `Cargo.lock` nomme `rustc-std-workspace-core` (crates.io, fonctionnalité `rustc-dep-of-std`), que cargo exige dans son cache dès qu'il lit ce verrou. Le cache de la CI ne l'avait pas, celui de la machine de développement si : la porte locale ne le voyait pas.
+- Reproduit avec un `CARGO_HOME` vide (`scripts/basalte.sh` puis l'essai : « no matching package named `rustc-std-workspace-core` found »).
+- **Correctif** : `scripts/basalte.sh`, qui prépare la copie pour la porte et pour les essais, y lance `cargo fetch --locked`. Prouvé avec un `CARGO_HOME` vide : l'essai `basalte` passe. Le YAML de la CI est inchangé (la porte appelle `scripts/basalte.sh` avant les essais de `sbuild`).
+
 ## 0.17.0 — 2026-12-18 · « sbuild fait son plan et lance les essais »
 
 - **Plan natif** : `sbuild` lit lui-même `Cargo.toml` et `Cargo.lock` (héritage de l'espace de travail, dépendances `workspace = true`, renommages, optionnelles, plateformes `cfg(...)`, sources remplacées par `vendor/`) ; `sbuild plan --native` écrit le même plan que `cargo metadata`. `sbuild build` sans `--plan` ni `sbuild-plan.json` fait le sien. Sources d'un registre absentes (sous Silex, ni `vendor/` ni cache) : le plan se fait, seule une construction qui en a besoin est refusée.
