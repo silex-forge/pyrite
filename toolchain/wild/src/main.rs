@@ -66,7 +66,7 @@ impl FileSystem for SilexFileSystem {
         let bytes = std::fs::read(path).map_err(|e| {
             libwild::error!("{e} ({:?}): cannot read `{}`", e.kind(), path.display())
         })?;
-        Ok((Input(bytes), None))
+        Ok((Input(orphans::ascii_comments(bytes)), None))
     }
 
     fn file_type(&self, path: &Path) -> libwild::error::Result<FileType> {
@@ -110,8 +110,10 @@ impl FileSystem for SilexFileSystem {
     }
 }
 
-fn link() -> libwild::error::Result {
-    let arguments = || std::env::args();
+mod orphans;
+
+fn link(argv: &[String]) -> libwild::error::Result {
+    let arguments = || argv.iter().cloned();
     let mut args = libwild::Args::new(arguments)?;
     args.parse(arguments)?;
     let linker = Linker::with_file_system(SilexFileSystem);
@@ -119,14 +121,45 @@ fn link() -> libwild::error::Result {
     Ok(())
 }
 
-fn main() -> ExitCode {
-    match link() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("wild: error: {e:?}");
-            ExitCode::FAILURE
-        }
+/// `--orphan-handling=error` (que `wild` ne connaît pas) : la sortie ne
+/// doit avoir aucune section que le script ne nomme pas, sinon elle est
+/// retirée.
+fn refuse_orphans(argv: &[String]) -> Result<(), String> {
+    let (Some(script), Some(output)) = orphans::script_and_output(argv) else {
+        return Err("--orphan-handling=error needs a script (-T) and an output (-o)".into());
+    };
+    let text = std::fs::read_to_string(&script).map_err(|e| format!("{script}: {e}"))?;
+    let elf = std::fs::read(&output).map_err(|e| format!("{output}: {e}"))?;
+    let found = orphans::check(&text, &elf)?;
+    if found.is_empty() {
+        return Ok(());
     }
+    let _ = std::fs::remove_file(&output);
+    Err(format!(
+        "orphan section(s) not placed by {script}: {}",
+        found.join(", ")
+    ))
+}
+
+fn main() -> ExitCode {
+    let (argv, handling) = match orphans::take(std::env::args().collect()) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("wild: error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(e) = link(&argv) {
+        eprintln!("wild: error: {e:?}");
+        return ExitCode::FAILURE;
+    }
+    if handling == orphans::Handling::Error
+        && let Err(e) = refuse_orphans(&argv)
+    {
+        eprintln!("wild: error: {e}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }
 
 #[cfg(test)]

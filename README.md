@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.17.1 — `sbuild` fait son plan et lance les essais.** Un programme Rust
+**État : 0.18.0 — Silex construit son noyau.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -124,7 +124,10 @@ l'hôte, il construit et lance ceux de `basalte-frame-alloc` et
 `basalte-cap` dans un volume de travail de 64 Mio, `/work` (scénario
 `kernel-tests-on-silex`). `sbuild` compte sa propre mémoire et ne lance
 que les unités que son quota porte encore, et le dit (`Jobs reduced to
-N`).
+N`). Depuis 0.18.0, Silex construit son noyau : sous Silex, `sbuild`
+construit le noyau Basalte entier, `wild` le lie selon son `linker.ld`
+(PHDRS, `--orphan-handling=error`), et ce noyau démarre à la place de
+celui de l'hôte (scénario `kernel-on-silex`).
 
 ## Construire et essayer
 
@@ -135,7 +138,18 @@ Prérequis : la chaîne Rust épinglée (`rust-toolchain.toml`, avec
 leurs dépôts publics) ;
 `pyrite-banc` prend `gres-banc` au tag publié de Grès (accès réseau à la
 première construction). L'intégration continue
-(`.github/workflows/ci.yml`) joue la porte complète sans KVM. La chaîne
+(`.github/workflows/ci.yml`) joue la porte complète sans KVM
+(`scripts/porte.sh`), et elle seule. Elle ne construit pas la chaîne de
+Pyrite et ne lance donc aucun scénario de la porte de la chaîne
+(`rustc-silex`, `kernel-crate-on-silex`, `sbuild-build`,
+`kernel-tests-on-silex`, `kernel-on-silex`) : ceux-là ne sont prouvés
+que par `scripts/porte-chaine.sh`, en local, avec et sans KVM
+(`kernel-on-silex` sans KVM dure plus de trois heures, au-delà de ce
+que permet un job de la CI). Pour le noyau, la CI prouve sur l'hôte que
+`wild` lie selon un script PHDRS comme GNU ld (`toolchain/wild/tests/phdrs.rs`)
+et que `sbuild` lance les mêmes commandes que cargo sur `basalte-kernel` ;
+elle ne prouve ni la construction sous Silex ni le démarrage du noyau
+ainsi construit. La chaîne
 de Pyrite demande en plus `cmake`, `ninja`, un compilateur C++ et
 `python3` (construction de LLVM), et l'accès à static.rust-lang.org
 (archive de sources, compilateur d'amorçage).
@@ -158,6 +172,7 @@ de Pyrite demande en plus `cmake`, `ninja`, un compilateur C++ et
 | `scripts/scenario-rustc.sh [--sans-kvm]` | scénario `rustc-silex` : le `rustc` pour Silex sous QEMU (`-vV`, `--print cfg`, analyse d'un fichier lu au service d'Ardoise), puis `exemples/compilation` qui écrit `/bonjour.rs`, le fait compiler et lier par `/toolchain/bin/rustc` et `/toolchain/bin/wild`, et lance `/bonjour` ; puis une macro procédurale maison et la crate qui la dérive, les macros qui paniquent, bouclent, lisent des fichiers ou bavardent, et une crate avec `asm!` et `global_asm!` assemblés par `/toolchain/bin/silex-as` |
 | `scripts/scenario-noyau.sh [--sans-kvm]` | scénario `kernel-crate-on-silex` : `exemples/noyau` lance `/toolchain/bin/sbuild` sous Silex, qui construit `basalte-frame-alloc` et `basalte-cap` (douze bibliothèques pour `x86_64-unknown-none`) ; chaque `.rlib` comparée à l'octet à celle du `rustc` de l'hôte avec Cranelift (`target/chaine/rustc-hote`), puis une seconde passe qui ne refait rien |
 | `scripts/scenario-essais-noyau.sh [--sans-kvm]` | scénario `kernel-tests-on-silex` : `exemples/essais-noyau` lance `sbuild plan --native` puis `sbuild test --release -p basalte-frame-alloc -p basalte-cap` sous Silex sur Basalte entier (sources seules), dans `/work` ; essais passés |
+| `scripts/scenario-noyau-entier.sh [--sans-kvm]` | scénario `kernel-on-silex` : `exemples/noyau-entier` lance `/toolchain/bin/sbuild build --release -p basalte-kernel` sous Silex (Cranelift, `silex-as`, `wild` avec `linker.ld`), recopie le noyau au journal ; l'hôte le reconstitue, vérifie entrée et segments et le démarre (`PYRITE_NOYAU`) |
 | `scripts/scenario-scripts.sh [--sans-kvm]` | scénario `sbuild-build` : `exemples/scripts` lance `/toolchain/bin/sbuild` sous Silex sur l'espace d'essai des scripts de construction : refus `quota.memory` sans rien lancer, `-j 4` ramené par la mémoire, sept unités dont deux `build.rs` lancés dans leur bac à sable (vu de l'intérieur), `.rlib` identiques à celles de l'hôte, seconde passe sans rien |
 | `scripts/toolchain-image.sh` | volume Ardoise de la chaîne sous Silex (`target/chaine/toolchain.img`) : `toolchain/bin/rustc`, `toolchain/bin/wild` et `toolchain/bin/silex-as` (construits ici) et la `std` de la cible, servi en lecture seule par `pyrite-toolchaind` (`services/`) ; `PYRITE_TOOLCHAIN=1 scripts/silex-run.sh …` le monte sous `/toolchain` |
 | `PYRITE_CHAINE=1 scripts/std.sh …` | la même chose que `scripts/std.sh`, par la chaîne de Pyrite (`cargo +pyrite`, cible intégrée, sans `RUSTC_BOOTSTRAP`) ; vaut aussi pour `scenario.sh`, `essais.sh`, `essais-tous.sh`, `cible.sh` |
@@ -232,7 +247,9 @@ fils et `thread_local!` natif du jalon 4.3 (0.4.0). Basalte 0.12.0 a
 apporté le bloc de lancement, le chargeur `spawn`, le relais de faute
 (A19) et le compte des cœurs (A18) du jalon 4.4 (0.5.0). Basalte 0.15.0,
 épinglé depuis 0.7.1, lit l'horloge sans appel au noyau (A24) et
-accorde au lanceur d'essais un journal de 8 Kio/s (A23).
+accorde au lanceur d'essais un journal de 8 Kio/s (A23). Basalte 0.17.2, épinglé depuis
+0.18.0, construit `Kernel` en place et donne à sa pile de démarrage une
+marge et une page de garde : le noyau construit par Cranelift démarre.
 
 | Jalon | Version | Contenu |
 |---|---|---|
@@ -246,8 +263,9 @@ accorde au lanceur d'essais un journal de 8 Kio/s (A23).
 | [5.3](docs/plans/etape-5-3-macros-assembleur-edit.md) | 0.12.0, 0.13.0, suite | macros procédurales en processus (livré en 0.12.0), macro sans capacité et assembleur `silex-as` (livrés en 0.13.0), éditeur `edit` (attend le terminal) |
 | [5.4](docs/plans/etape-5-4-sbuild-premier-crate-du-noyau.md) | 0.14.0, suite | `sbuild` sur l'hôte (livré en 0.14.0) ; premier crate `no_std` du noyau construit sur Silex (livré en 0.15.0) ; `build.rs`, `-j`, verrou (0.16.0) |
 | [5.5](docs/plans/etape-5-5-xtask-espace-utilisateur.md) | 0.11.0 | `xtask` sur Silex ; tout l'espace utilisateur |
-| [5.6](docs/plans/etape-5-6-silex-construit-silex.md) | 0.12.0 | le noyau et le chargeur : Silex construit Silex |
+| [5.6](docs/plans/etape-5-6-silex-construit-silex.md) | 0.18.0, suite | le noyau et le chargeur : Silex construit Silex (noyau construit, lié par `wild` et démarré en 0.18.0) |
 | [5.7](docs/plans/etape-5-7-reproductibilite-llvm-cranelift.md) | 0.13.0 | image de preuve identique au bit près ; LLVM contre Cranelift |
+| plus tard | — | cadres de pile de Cranelift ramenés vers ceux de LLVM (partage des emplacements, copies évitées) : deux à quatre fois plus gros aujourd'hui dans le noyau (conception 13, R9) |
 
 Règles communes des plans :
 [étape 4](docs/plans/etape-4-0-regles-communes.md),

@@ -50,6 +50,13 @@ enum Item {
         near: Code,
         target: Value,
         prefixes: Vec<String>,
+        bits: u32,
+        line: usize,
+    },
+    /// `.org` : remplit jusqu'au décalage `target` de la section.
+    Org {
+        target: Value,
+        fill: u8,
         line: usize,
     },
     Align {
@@ -155,6 +162,8 @@ pub struct Assembler {
     numeric: HashMap<(u32, usize), usize>,
     numeric_count: HashMap<u32, usize>,
     intel: bool,
+    /// Le mode du processeur : 16, 32 ou 64 bits.
+    bits: u32,
     /// Après placement : la forme longue de chaque saut.
     long: Vec<Vec<bool>>,
 }
@@ -174,6 +183,7 @@ impl Default for Assembler {
             numeric: HashMap::new(),
             numeric_count: HashMap::new(),
             intel: false,
+            bits: 64,
             long: Vec::new(),
         };
         a.current = a.section(".text", None, None).unwrap_or(0);
@@ -523,7 +533,19 @@ impl Assembler {
                 self.intel = true;
             }
             ".att_syntax" => self.intel = false,
-            ".code64" => {}
+            ".code16" => self.bits = 16,
+            ".code32" => self.bits = 32,
+            ".code64" => self.bits = 64,
+            ".org" => {
+                let target = self.eval(arg(0))?;
+                let fill = if args.len() > 1 {
+                    self.constant(arg(1))? as u8
+                } else {
+                    0
+                };
+                self.note_references(&target);
+                self.push(Item::Org { target, fill, line });
+            }
             ".text" | ".data" | ".bss" => {
                 let s = self.section(word, None, None)?;
                 self.switch(s);
@@ -664,6 +686,7 @@ impl Assembler {
                         short: Some(short),
                         target,
                         prefixes,
+                        bits,
                         ..
                     } = &self.sections[si].items[ii]
                     else {
@@ -675,16 +698,16 @@ impl Assembler {
                     let Some((at, addend)) = self.branch_target(si, target) else {
                         continue;
                     };
-                    let starts = self.section_offsets(si, section_long);
+                    let starts = self.section_offsets(si, section_long)?;
                     let dest = starts[at].wrapping_add(addend as u64);
-                    if x86::encode_branch(*short, prefixes, starts[ii], dest).is_none() {
+                    if x86::encode_branch(*short, prefixes, starts[ii], dest, *bits).is_none() {
                         section_long[ii] = true;
                         changed = true;
                     }
                 }
             }
             if !changed {
-                let starts = self.offsets(&long);
+                let starts = self.offsets(&long)?;
                 self.long = long;
                 return Ok(starts);
             }
@@ -714,7 +737,7 @@ impl Assembler {
     }
 
     /// Les décalages des éléments, sauts selon `long`.
-    fn offsets(&self, long: &[Vec<bool>]) -> Vec<Vec<u64>> {
+    fn offsets(&self, long: &[Vec<bool>]) -> Result<Vec<Vec<u64>>, String> {
         (0..self.sections.len())
             .map(|si| self.section_offsets(si, &long[si]))
             .collect()
@@ -722,7 +745,7 @@ impl Assembler {
 
     /// Les décalages des éléments de la section `si` (et sa taille à la
     /// fin).
-    fn section_offsets(&self, si: usize, long: &[bool]) -> Vec<u64> {
+    fn section_offsets(&self, si: usize, long: &[bool]) -> Result<Vec<u64>, String> {
         {
             {
                 let s = &self.sections[si];
@@ -737,6 +760,7 @@ impl Assembler {
                             short,
                             near,
                             prefixes,
+                            bits,
                             ..
                         } => {
                             let code = if long[ii] {
@@ -744,7 +768,18 @@ impl Assembler {
                             } else {
                                 short.unwrap_or(*near)
                             };
-                            x86::branch_len(code, prefixes) as u64
+                            x86::branch_len(code, prefixes, *bits) as u64
+                        }
+                        Item::Org { target, line, .. } => {
+                            let to = self.org_target(si, target, &starts).ok_or_else(|| {
+                                format!(
+                                    "ligne {line} : `.org` attend une constante ou une étiquette \
+                                     de la section, déjà placée"
+                                )
+                            })?;
+                            to.checked_sub(at).ok_or_else(|| {
+                                format!("ligne {line} : `.org` en arrière ({to} < {at})")
+                            })?
                         }
                         Item::Align { align, max, .. } => {
                             let pad = at.next_multiple_of(*align) - at;
@@ -753,9 +788,32 @@ impl Assembler {
                     };
                 }
                 starts.push(at);
-                starts
+                Ok(starts)
             }
         }
+    }
+
+    /// Le décalage visé par `.org` : une constante, ou une étiquette déjà
+    /// placée de la section `si` plus une constante.
+    fn org_target(&self, si: usize, target: &Value, starts: &[u64]) -> Option<u64> {
+        if target.modifier.is_some() {
+            return None;
+        }
+        let base = match target.terms.as_slice() {
+            [] => 0,
+            [(sym, 1)] => {
+                let at = match sym {
+                    Symbol::Named(n) => self.symbols.get(n)?.defined?,
+                    Symbol::Anonymous(id) => (*self.anonymous.get(*id)?)?,
+                };
+                if at.0 != si {
+                    return None;
+                }
+                *starts.get(at.1)?
+            }
+            _ => return None,
+        };
+        base.checked_add_signed(target.addend)
     }
 
     fn finish(mut self) -> Result<Object, String> {
@@ -830,6 +888,9 @@ impl Assembler {
                     Item::Space { size, fill } => {
                         data.extend(std::iter::repeat_n(*fill, *size as usize))
                     }
+                    Item::Org { fill, .. } => {
+                        data.extend(std::iter::repeat_n(*fill, (end - start) as usize))
+                    }
                     Item::Align {
                         fill, after_data, ..
                     } => {
@@ -845,6 +906,7 @@ impl Assembler {
                         near,
                         target,
                         prefixes,
+                        bits,
                         line,
                     } => {
                         let long = self.long[si][ii];
@@ -859,14 +921,15 @@ impl Assembler {
                         match local {
                             Some((at, addend)) => {
                                 let dest = starts[si][at].wrapping_add(addend as u64);
-                                let b = x86::encode_branch(code, prefixes, start, dest)
+                                let b = x86::encode_branch(code, prefixes, start, dest, *bits)
                                     .ok_or_else(|| format!("ligne {line} : cible trop loin"))?;
                                 data.extend(b);
                             }
                             None => {
                                 // Relocation : la cible est ailleurs.
-                                let mut b = x86::encode_branch(code, prefixes, start, start + 2)
-                                    .ok_or_else(|| format!("ligne {line} : saut impossible"))?;
+                                let mut b =
+                                    x86::encode_branch(code, prefixes, start, start + 2, *bits)
+                                        .ok_or_else(|| format!("ligne {line} : saut impossible"))?;
                                 if short.is_some() && !long {
                                     return Err(format!(
                                         "ligne {line} : saut court vers un symbole externe"
@@ -1208,7 +1271,8 @@ impl Assembler {
                 "syntaxe AT&T non prise en charge (`.intel_syntax noprefix` attendue)".into(),
             );
         }
-        let parsed = x86::parse(text)?;
+        let mut parsed = x86::parse(text)?;
+        parsed.bits = self.bits;
         let encoded = x86::encode(&parsed, self);
         self.commit_reserved();
         let item = match encoded? {
@@ -1229,6 +1293,7 @@ impl Assembler {
                 near,
                 target,
                 prefixes,
+                bits,
             } => {
                 self.note_references(&target);
                 Item::Branch {
@@ -1236,6 +1301,7 @@ impl Assembler {
                     near,
                     target,
                     prefixes,
+                    bits,
                     line: s.line,
                 }
             }

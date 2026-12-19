@@ -583,7 +583,9 @@ impl Build<'_> {
     ) -> Result<Done, String> {
         let u = &graph.units[i];
         match u.kind {
-            Kind::Lib | Kind::ScriptBuild | Kind::Test => self.compile(graph, cx, u, inputs, lines),
+            Kind::Lib | Kind::ScriptBuild | Kind::Test | Kind::Bin => {
+                self.compile(graph, cx, u, inputs, lines)
+            }
             Kind::ScriptRun => self.run_script(graph, cx, u, inputs, lines),
         }
     }
@@ -600,13 +602,16 @@ impl Build<'_> {
         let mut env = u.env.clone();
         if let Some(run) = u
             .script
-            .filter(|_| matches!(u.kind, Kind::Lib | Kind::Test))
+            .filter(|_| matches!(u.kind, Kind::Lib | Kind::Test | Kind::Bin))
         {
             let output = inputs
                 .get(&run)
                 .and_then(|d| d.output.clone())
                 .unwrap_or_default();
-            args.extend(output.rustc_args());
+            args.extend(output.rustc_args(
+                matches!(u.kind, Kind::Test | Kind::Bin),
+                u.kind == Kind::Bin,
+            ));
             env.push((
                 "OUT_DIR".into(),
                 self.root
@@ -675,6 +680,13 @@ impl Build<'_> {
                 "could not compile {what}`{}` ({status})",
                 u.package
             ));
+        }
+        // Un exécutable aussi sous son nom, comme cargo.
+        if let Some(uplift) = &u.uplift {
+            let to = self.root.join(uplift);
+            let _ = fs::remove_file(&to);
+            fs::copy(self.root.join(u.executable()), &to)
+                .map_err(|e| format!("{}: {e}", to.display()))?;
         }
         let print = current().ok_or_else(|| format!("`{}`: no dependency file", u.package))?;
         fs::write(&mark, &print).map_err(|e| format!("{}: {e}", mark.display()))?;

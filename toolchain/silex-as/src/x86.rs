@@ -47,6 +47,9 @@ pub struct Parsed {
     pub prefixes: Vec<String>,
     pub mnemonic: String,
     pub operands: Vec<Operand>,
+    /// Le mode du processeur (`.code16`, `.code32`, `.code64`) : 16, 32
+    /// ou 64.
+    pub bits: u32,
 }
 
 /// Un champ d'une instruction encodée dont la valeur dépend d'un symbole :
@@ -83,6 +86,7 @@ pub enum Encoded {
         near: Code,
         target: Value,
         prefixes: Vec<String>,
+        bits: u32,
     },
 }
 
@@ -102,14 +106,25 @@ pub fn register(name: &str) -> Option<Register> {
     registers().get(&name.to_ascii_lowercase()).copied()
 }
 
-/// Les formes de chaque mnémonique valides en mode 64 bits.
-fn forms() -> &'static HashMap<String, Vec<Code>> {
-    static MAP: OnceLock<HashMap<String, Vec<Code>>> = OnceLock::new();
-    MAP.get_or_init(|| {
+/// Les formes de chaque mnémonique valides dans le mode `bits`.
+fn forms(bits: u32) -> &'static HashMap<String, Vec<Code>> {
+    static MAPS: [OnceLock<HashMap<String, Vec<Code>>>; 3] =
+        [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    let slot = match bits {
+        16 => 0,
+        32 => 1,
+        _ => 2,
+    };
+    MAPS[slot].get_or_init(|| {
         let mut map: HashMap<String, Vec<Code>> = HashMap::new();
         for code in Code::values() {
             let info = code.op_code();
-            if !info.is_instruction() || !info.mode64() {
+            let valid = match bits {
+                16 => info.mode16(),
+                32 => info.mode32(),
+                _ => info.mode64(),
+            };
+            if !info.is_instruction() || !valid {
                 continue;
             }
             let name = format!("{:?}", code.mnemonic()).to_ascii_lowercase();
@@ -162,7 +177,7 @@ fn alias(name: &str) -> &str {
 }
 
 /// Les formes d'un mnémonique de GNU as.
-fn candidates(mnemonic: &str) -> Result<Vec<Code>, String> {
+fn candidates(mnemonic: &str, bits: u32) -> Result<Vec<Code>, String> {
     // Formes que la taille seule distingue.
     let fixed = match mnemonic {
         "retfq" | "lretq" => Some(vec![Code::Retfq]),
@@ -174,7 +189,7 @@ fn candidates(mnemonic: &str) -> Result<Vec<Code>, String> {
     if let Some(f) = fixed {
         return Ok(f);
     }
-    let codes = forms()
+    let codes = forms(bits)
         .get(alias(mnemonic))
         .ok_or_else(|| format!("instruction `{mnemonic}` inconnue"))?;
     if mnemonic == "movabs" {
@@ -235,6 +250,7 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
         prefixes,
         mnemonic,
         operands,
+        bits: 64,
     })
 }
 
@@ -395,7 +411,7 @@ pub fn is_branch(mnemonic: &str) -> bool {
         || m == "loopne"
         || m == "jrcxz"
         || m == "jecxz"
-        || (m.starts_with('j') && forms().contains_key(m))
+        || (m.starts_with('j') && forms(64).contains_key(m))
 }
 
 /// Une instruction de chaîne sans opérande (`movsb`, `rep stosq`…).
@@ -553,7 +569,7 @@ fn fits(kind: OpKind, value: i64, lo: i128, hi: i128) -> bool {
 }
 
 /// Les sortes d'opérandes qu'aucun texte ne donne ici.
-fn unsupported_kind(code: Code, n: u32, movabs: bool) -> bool {
+fn unsupported_kind(code: Code, n: u32, movabs: bool, bits: u32) -> bool {
     use iced_x86::OpCodeOperandKind as K;
     matches!(
         code.op_code().op_kind(n),
@@ -573,12 +589,12 @@ fn unsupported_kind(code: Code, n: u32, movabs: bool) -> bool {
             | K::es_rDI
             | K::seg_rDI
             | K::seg_rBX_al
-    ) || (code.op_code().op_kind(n) == K::mem_offs && !movabs)
+    ) || (code.op_code().op_kind(n) == K::mem_offs && !movabs && bits == 64)
 }
 
 /// Pose les opérandes sur une instruction de forme `code` ; `None` si la
 /// forme ne convient pas.
-fn assemble_form(code: Code, ops: &[Op], movabs: bool) -> Option<Instruction> {
+fn assemble_form(code: Code, ops: &[Op], movabs: bool, bits: u32) -> Option<Instruction> {
     let mut i = Instruction::new();
     i.set_code(code);
     let count = i.op_count();
@@ -587,7 +603,7 @@ fn assemble_form(code: Code, ops: &[Op], movabs: bool) -> Option<Instruction> {
     }
     for (n, op) in ops.iter().enumerate() {
         let n = n as u32;
-        if unsupported_kind(code, n, movabs) {
+        if unsupported_kind(code, n, movabs, bits) {
             return None;
         }
         let imm = immediate_kind(code, n, count);
@@ -602,22 +618,28 @@ fn assemble_form(code: Code, ops: &[Op], movabs: bool) -> Option<Instruction> {
                 i.set_memory_index(mem.index);
                 i.set_memory_index_scale(mem.scale);
                 i.set_segment_prefix(mem.segment);
+                // Hors du mode 64 bits, une adresse a la taille du mode
+                // (GNU as : `mov eax, [0xd8]` en `.code16` donne
+                // `66 a1 d8 00`).
+                let wide = if bits == 64 { 8 } else { bits / 8 };
                 let (value, size) = match disp.as_ref().map(|d| d.as_constant()) {
+                    _ if *rip && bits != 64 => return None,
                     _ if *rip => (0, 8),
                     // Sans base : adresse absolue sur 32 bits étendus
                     // (taille 8 pour `iced-x86`, sans préfixe 0x67).
-                    _ if mem.base == Register::None => {
-                        (disp.as_ref().and_then(Value::as_constant).unwrap_or(0), 8)
-                    }
+                    _ if mem.base == Register::None => (
+                        disp.as_ref().and_then(Value::as_constant).unwrap_or(0),
+                        wide,
+                    ),
                     None | Some(Some(0)) => (0, 0),
                     Some(Some(v)) => (v, 1),
                     // Un symbole : 32 bits, rempli à la fin (taille 8 pour
                     // `iced-x86` : adressage sur 64 bits).
-                    Some(None) => (0, 8),
+                    Some(None) => (0, wide),
                 };
                 let movabs_mem =
                     movabs && code.op_code().op_kind(n) == iced_x86::OpCodeOperandKind::mem_offs;
-                i.set_memory_displ_size(if movabs_mem { 8 } else { size });
+                i.set_memory_displ_size(if movabs_mem && bits == 64 { 8 } else { size });
                 i.set_memory_displacement64(value as u64);
             }
             (Op::Imm { value, symbolic }, Some((kind, lo, hi))) => {
@@ -695,8 +717,11 @@ fn gpr32(r: Register, first: Register) -> Register {
 }
 
 /// Encode `instr` (à l'adresse 0).
-fn encode_one(instr: &Instruction) -> Result<(Vec<u8>, iced_x86::ConstantOffsets), String> {
-    let mut e = Encoder::new(64);
+fn encode_one(
+    instr: &Instruction,
+    bits: u32,
+) -> Result<(Vec<u8>, iced_x86::ConstantOffsets), String> {
+    let mut e = Encoder::new(bits);
     e.encode(instr, 0).map_err(|err| err.to_string())?;
     let offsets = e.get_constant_offsets();
     Ok((e.take_buffer(), offsets))
@@ -712,14 +737,52 @@ pub fn encode(p: &Parsed, r: &dyn Resolver) -> Result<Encoded, String> {
         if p.prefixes.iter().any(|x| x == "lock") {
             i.set_has_lock_prefix(true);
         }
-        let (bytes, _) = encode_one(&i)?;
+        let (bytes, _) = encode_one(&i, p.bits)?;
         return Ok(Encoded::Fixed {
             bytes,
             fields: Vec::new(),
         });
     }
     let ops = evaluate(p, r)?;
-    let codes = candidates(&p.mnemonic)?;
+    // Saut ou appel lointain direct (`ljmp 0x8, 0x7e00`), hors du mode
+    // 64 bits où il n'existe pas.
+    if let (
+        "ljmp" | "lcall" | "jmp" | "call",
+        [
+            Op::Imm {
+                value: sel,
+                symbolic: None,
+            },
+            Op::Imm {
+                value: off,
+                symbolic: None,
+            },
+        ],
+    ) = (p.mnemonic.as_str(), ops.as_slice())
+        && p.bits != 64
+    {
+        let jump = matches!(p.mnemonic.as_str(), "ljmp" | "jmp");
+        let code = match (jump, p.bits) {
+            (true, 16) => Code::Jmp_ptr1616,
+            (true, _) => Code::Jmp_ptr1632,
+            (false, 16) => Code::Call_ptr1616,
+            (false, _) => Code::Call_ptr1632,
+        };
+        let limit = if p.bits == 16 { 0xffff } else { 0xffff_ffff };
+        let (Ok(sel), true) = (u16::try_from(*sel), (0..=limit).contains(off)) else {
+            return Err(format!(
+                "`{}` : sélecteur ou décalage trop grand",
+                p.mnemonic
+            ));
+        };
+        let i = Instruction::with_far_branch(code, sel, *off as u32).map_err(|e| e.to_string())?;
+        let (bytes, _) = encode_one(&i, p.bits)?;
+        return Ok(Encoded::Fixed {
+            bytes,
+            fields: Vec::new(),
+        });
+    }
+    let codes = candidates(&p.mnemonic, p.bits)?;
     if let [Op::Target(target)] = ops.as_slice() {
         use iced_x86::OpCodeOperandKind as K;
         let with = |kind: K| {
@@ -728,7 +791,11 @@ pub fn encode(p: &Parsed, r: &dyn Resolver) -> Result<Encoded, String> {
                 .copied()
                 .find(|c| c.op_code().op_count() == 1 && c.op_code().op_kind(0) == kind)
         };
-        let (short, near) = (with(K::br64_1), with(K::br64_4));
+        let (short, near) = match p.bits {
+            16 => (with(K::br16_1), with(K::br16_2)),
+            32 => (with(K::br32_1), with(K::br32_4)),
+            _ => (with(K::br64_1), with(K::br64_4)),
+        };
         return match (short, near) {
             (None, None) => Err(format!("`{}` n'a pas de forme relative", p.mnemonic)),
             (short, Some(near)) => Ok(Encoded::Branch {
@@ -736,6 +803,7 @@ pub fn encode(p: &Parsed, r: &dyn Resolver) -> Result<Encoded, String> {
                 near,
                 target: target.clone(),
                 prefixes: p.prefixes.clone(),
+                bits: p.bits,
             }),
             (Some(_), None) => Err(format!(
                 "`{}` vers une étiquette non pris en charge",
@@ -744,7 +812,12 @@ pub fn encode(p: &Parsed, r: &dyn Resolver) -> Result<Encoded, String> {
         };
     }
     let movabs = p.mnemonic == "movabs";
-    let ops = segment_moves(&p.mnemonic, ops);
+    // En `.code16`, la forme à 16 bits est déjà la plus courte.
+    let ops = if p.bits == 16 {
+        ops
+    } else {
+        segment_moves(&p.mnemonic, ops)
+    };
     // `xchg` et `test` sont commutatifs : GNU as prend aussi l'ordre
     // inverse s'il donne un encodage plus court (`xchg rax, rbx` : `48 93`).
     let mut orders = vec![ops.clone()];
@@ -755,21 +828,29 @@ pub fn encode(p: &Parsed, r: &dyn Resolver) -> Result<Encoded, String> {
     let mut sizes = Vec::new();
     for ops in orders {
         // Une forme à 16 bits seulement si un opérande en a la taille (GNU
-        // as pousse `push 0x80` sur 64 bits, pas `pushw`).
-        let sixteen = ops.iter().any(|o| match o {
-            Op::Reg(r) => r.is_gpr16(),
-            Op::Mem { mem, .. } => mem.size == Some(2),
+        // as pousse `push 0x80` sur 64 bits, pas `pushw`) ; en `.code16`,
+        // de même pour les formes à 32 bits.
+        let (rare, rare_size) = if p.bits == 16 { (32, 4) } else { (16, 2) };
+        let sized = ops.iter().any(|o| match o {
+            Op::Reg(r) => {
+                if rare == 16 {
+                    r.is_gpr16()
+                } else {
+                    r.is_gpr32()
+                }
+            }
+            Op::Mem { mem, .. } => mem.size == Some(rare_size),
             _ => false,
         });
         for &code in &codes {
-            if code.op_code().operand_size() == 16 && !sixteen {
+            if code.op_code().operand_size() == rare && !sized {
                 continue;
             }
-            let Some(mut instr) = assemble_form(code, &ops, movabs) else {
+            let Some(mut instr) = assemble_form(code, &ops, movabs, p.bits) else {
                 continue;
             };
             apply_prefixes(&mut instr, &p.prefixes);
-            let Ok((bytes, offsets)) = encode_one(&instr) else {
+            let Ok((bytes, offsets)) = encode_one(&instr, p.bits) else {
                 continue;
             };
             let msize = instr.memory_size().size();
@@ -786,7 +867,16 @@ pub fn encode(p: &Parsed, r: &dyn Resolver) -> Result<Encoded, String> {
             if msize != 0 && !sizes.contains(&msize) {
                 sizes.push(msize);
             }
-            if best.as_ref().is_none_or(|(b, ..)| bytes.len() < b.len()) {
+            // À longueur égale (`add ax, 1` en `.code16`), GNU as prend
+            // l'immédiat de 8 bits étendu plutôt que la forme de
+            // l'accumulateur.
+            let imm8 = |i: &Instruction| {
+                i.op_kinds()
+                    .any(|k| matches!(k, OpKind::Immediate8to16 | OpKind::Immediate8to32))
+            };
+            if best.as_ref().is_none_or(|(b, _, bi, _)| {
+                bytes.len() < b.len() || (bytes.len() == b.len() && imm8(&instr) && !imm8(bi))
+            }) {
                 best = Some((bytes, offsets, instr, ops.clone()));
             }
         }
@@ -842,18 +932,24 @@ pub fn encode(p: &Parsed, r: &dyn Resolver) -> Result<Encoded, String> {
 
 /// Encode un branchement de forme `code` vers `target` (décalage dans la
 /// section) depuis `at` ; `None` si la cible est trop loin.
-pub fn encode_branch(code: Code, prefixes: &[String], at: u64, target: u64) -> Option<Vec<u8>> {
+pub fn encode_branch(
+    code: Code,
+    prefixes: &[String],
+    at: u64,
+    target: u64,
+    bits: u32,
+) -> Option<Vec<u8>> {
     let mut i = Instruction::with_branch(code, target).ok()?;
     apply_prefixes(&mut i, prefixes);
-    let mut e = Encoder::new(64);
+    let mut e = Encoder::new(bits);
     e.encode(&i, at).ok()?;
     Some(e.take_buffer())
 }
 
 /// Longueur de la forme `code` d'un branchement.
-pub fn branch_len(code: Code, prefixes: &[String]) -> usize {
+pub fn branch_len(code: Code, prefixes: &[String], bits: u32) -> usize {
     // Une cible proche tient dans toutes les formes.
-    encode_branch(code, prefixes, 0, 2).map_or(0, |b| b.len())
+    encode_branch(code, prefixes, 0, 2, bits).map_or(0, |b| b.len())
 }
 
 #[cfg(test)]

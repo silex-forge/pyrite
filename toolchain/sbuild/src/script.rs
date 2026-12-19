@@ -1,8 +1,10 @@
 //! La sortie d'un script de construction : les lignes `cargo::clé=valeur`
 //! (ou `cargo:clé=valeur`, l'ancienne forme) qu'il écrit. Ce qui règle la
 //! bibliothèque du paquet est rendu dans l'ordre où cargo l'ajoute à la
-//! commande de `rustc` : chemins (`-L`), bibliothèques (`-l`), `--cfg`,
-//! `--check-cfg` ; les variables (`rustc-env`) vont à son environnement.
+//! commande de `rustc` : chemins (`-L`), bibliothèques (`-l`), arguments
+//! de l'éditeur de liens (`-C link-arg`, pour ce qui se lie seulement),
+//! `--cfg`, `--check-cfg` ; les variables (`rustc-env`) vont à son
+//! environnement.
 
 use std::path::PathBuf;
 
@@ -11,6 +13,10 @@ use std::path::PathBuf;
 pub struct Output {
     pub link_search: Vec<String>,
     pub link_lib: Vec<String>,
+    /// `rustc-link-arg` (tout ce qui se lie) et `rustc-link-arg-bins` (les
+    /// exécutables seulement), dans l'ordre du script : (exécutables
+    /// seulement, argument).
+    pub link_arg: Vec<(bool, String)>,
     pub cfg: Vec<String>,
     pub check_cfg: Vec<String>,
     pub env: Vec<(String, String)>,
@@ -47,6 +53,8 @@ impl Output {
             match key {
                 "rustc-link-search" => out.link_search.push(value),
                 "rustc-link-lib" => out.link_lib.push(value),
+                "rustc-link-arg" => out.link_arg.push((false, value)),
+                "rustc-link-arg-bins" => out.link_arg.push((true, value)),
                 "rustc-cfg" => out.cfg.push(value),
                 "rustc-check-cfg" => out.check_cfg.push(value),
                 "rustc-env" => {
@@ -78,9 +86,11 @@ impl Output {
         Ok(out)
     }
 
-    /// Les arguments ajoutés à la commande de la bibliothèque.
+    /// Les arguments ajoutés à la commande d'une unité du paquet :
+    /// `linked` pour ce qui se lie (exécutable, essais), `bin` pour un
+    /// exécutable.
     #[must_use]
-    pub fn rustc_args(&self) -> Vec<String> {
+    pub fn rustc_args(&self, linked: bool, bin: bool) -> Vec<String> {
         let mut a = Vec::new();
         for s in &self.link_search {
             a.push("-L".into());
@@ -89,6 +99,12 @@ impl Output {
         for l in &self.link_lib {
             a.push("-l".into());
             a.push(l.clone());
+        }
+        for (bins_only, arg) in &self.link_arg {
+            if linked && (bin || !bins_only) {
+                a.push("-C".into());
+                a.push(format!("link-arg={arg}"));
+            }
         }
         for c in &self.cfg {
             a.push("--cfg".into());
@@ -140,7 +156,8 @@ mod tests {
                     cargo::rustc-check-cfg=cfg(essai)\ncargo::rustc-env=A=b=c\n\
                     cargo::rustc-link-search=native=/x\ncargo::rustc-link-lib=static=y\n\
                     cargo::rerun-if-changed=build.rs\ncargo::rerun-if-env-changed=CC\n\
-                    cargo::warning=attention\ncargo::metadata=root=/r\ncargo:include=/i\n";
+                    cargo::warning=attention\ncargo::metadata=root=/r\ncargo:include=/i\n\
+                    cargo::rustc-link-arg=-Tl.ld\ncargo::rustc-link-arg-bins=--gc\n";
         let out = Output::parse(text).unwrap();
         assert_eq!(out.cfg, ["essai", "ancien"]);
         assert_eq!(out.env, [("A".to_owned(), "b=c".to_owned())]);
@@ -154,8 +171,36 @@ mod tests {
                 ("include".to_owned(), "/i".to_owned())
             ]
         );
+        // Une bibliothèque ne reçoit pas les arguments de l'édition de liens.
+        assert!(!out.rustc_args(false, false).iter().any(|a| a == "-C"));
         assert_eq!(
-            out.rustc_args(),
+            out.rustc_args(true, false)
+                .iter()
+                .filter(|a| a.starts_with("link-arg"))
+                .collect::<Vec<_>>(),
+            ["link-arg=-Tl.ld"]
+        );
+        assert_eq!(
+            out.rustc_args(true, true),
+            [
+                "-L",
+                "native=/x",
+                "-l",
+                "static=y",
+                "-C",
+                "link-arg=-Tl.ld",
+                "-C",
+                "link-arg=--gc",
+                "--cfg",
+                "essai",
+                "--cfg",
+                "ancien",
+                "--check-cfg",
+                "cfg(essai)"
+            ]
+        );
+        assert_eq!(
+            out.rustc_args(false, false),
             [
                 "-L",
                 "native=/x",

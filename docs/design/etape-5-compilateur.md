@@ -864,6 +864,86 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   `log`). Le volume disparaît avec le système : il ne sert qu'aux
   constructions, pas à garder des fichiers.
 
+### 11.11 Le noyau entier lié par `wild` (0.18.0)
+
+- **Décision** : `wild` lie le noyau tel qu'il est, avec son `linker.ld`
+  (PHDRS, `--orphan-handling=error`) ; ni éditeur de liens maison, ni
+  changement demandé à Basalte. `libwild` 0.10.0 savait lire PHDRS mais
+  plaçait mal : on étend le correctif de Pyrite
+  (`toolchain/crates/libwild-0.10.0-silex.patch`, code et commentaires
+  à la manière de l'amont, rien proposé en amont).
+- **Disposition avec PHDRS, comme GNU ld** :
+  - un segment commence au compteur d'adresses ; seul le décalage dans
+    le fichier est ajusté (congruence avec l'adresse) ;
+  - les en-têtes du fichier et des programmes, hors de tout segment, ne
+    prennent pas de place en mémoire ;
+  - les affectations de `.` qui précèdent une section passent avant le
+    début du segment qu'elle ouvre (`. = ALIGN(4096)` venait après :
+    « Cannot move location counter backwards ») ;
+  - une section non chargée (`.symtab 0 : { … }`) n'hérite pas des
+    segments de la section d'avant (« Missing memory offset ») ;
+  - pas de `.relro_padding` : le script dispose lui-même ses segments ;
+  - la fin d'une section qui contient un `. = ALIGN()` interne est la
+    fin de son dernier morceau (`__rodata_start` était faux).
+- **Sections que l'éditeur fabrique** : `*(.got)` place la table
+  d'adresses globales dans la section du script (`.data` du noyau),
+  comme GNU ld et lld ; les tables que l'éditeur écrit lui-même
+  (`.symtab`, `.strtab`, `.shstrtab`, relocations, groupes) ne sont
+  jamais recopiées des entrées, même nommées par le script ;
+  `--strip-debug` retire aussi les `.debug_*` que le script place ;
+  `/DISCARD/ : { *(.comment) }` retire aussi l'identité de l'éditeur.
+- **`R_X86_64_PLT32` hors du texte** : vers un symbole non
+  interposable, le saut va droit au symbole même dans une section non
+  exécutable (la sonde de `usertest.rs`, du code recopié avant de
+  s'exécuter, faisait une PLT).
+- **Enveloppe `wild`** : une section vide n'est pas orpheline ; une
+  orpheline est dite avec sa taille.
+- **Preuve sur l'hôte** : `toolchain/wild/tests/phdrs.rs` lie un objet à
+  la manière du noyau (`tests/noyau/noyau.o`) par deux scripts, dont
+  celui du noyau : mêmes segments que GNU ld 2.47, aux 24 octets près de
+  la `.got.plt` réservée que GNU ld ajoute aux données ; sans le
+  correctif, « Cannot move location counter backwards ». Le vrai noyau,
+  lié par `wild` sur l'hôte : même point d'entrée, mêmes trois segments
+  (R-X, R--, RW-) aux mêmes adresses que GNU ld ; il démarre sous QEMU
+  (`silex-run.sh`, `PYRITE_NOYAU`) avec la même sortie que le noyau de
+  `xtask` (rust-lld, qui fusionne davantage de chaînes : données une page
+  plus bas).
+- **`kernel-on-silex`** (`exemples/noyau-entier`,
+  `scripts/scenario-noyau-entier.sh`) : sous Silex, `sbuild build
+  --release -p basalte-kernel` sans plan de l'hôte, `rustc` avec
+  Cranelift (`global_asm!` par `silex-as`, trampoline 16 bits compris),
+  `wild` qui lit `linker.ld` ; le noyau est recopié au journal (base64,
+  lignes numérotées, le lanceur cadence), reconstitué et contrôlé sur
+  l'hôte, puis démarré à la place de celui de `xtask`.
+
+- **Deux correctifs de cg_clif pour le noyau** :
+  - 0005 (`toolchain/compilateur/0005-deroulement-selon-panic.patch`) :
+    le correctif 0003 (déroulement) faisait nommer
+    `rust_eh_personality` par chaque objet, même avec `panic = abort` ;
+    le noyau, sans personnalité, ne se liait pas. Les tables de
+    déroulement restent (`.eh_frame`), mais la personnalité et les LSDA
+    ne sont émises que si la session déroule (`panic = unwind`).
+  - 0006 (`toolchain/compilateur/0006-asm-global-sym-visible.patch`) :
+    cg_clif assemble le `global_asm!` d'une unité de code dans un objet à
+    part (`….asm.o`) ; une fonction interne nommée par un opérande `sym`
+    (`basalte_kernel::smp::secondary`) y était introuvable. Elle devient
+    globale cachée (`Hidden`) : visible de l'objet de l'assembleur, pas
+    hors de la crate.
+- **Pile de démarrage du noyau** : construit par Cranelift, le noyau
+  débordait sa pile de démarrage (16 pages, 64 Kio) dans
+  `basalte_cap::Kernel::new` : Cranelift donne à cette fonction un cadre
+  de 32 Kio (LLVM 8,6 Kio), et 47 Kio à `objects::init` qui l'appelle
+  (LLVM 18,9 Kio). Ce n'est pas un défaut des correctifs : Cranelift ne
+  partage pas les emplacements de pile entre valeurs et recopie les
+  grosses valeurs rendues. Décision : Basalte construit `Kernel` en place
+  et donne à sa pile de démarrage une marge et une page de garde
+  (Basalte 0.17.2, d567399) ; la réduction des cadres de Cranelift reste à la
+  feuille de route (13, R9).
+- **Mesures** : sous Silex, `basalte-kernel` (25 unités) construit en
+  1614 s avec KVM (machine libre), 10 581 s sans KVM ; noyau de
+  1 417 660 octets recopié en 481 à 511 s ; le même noyau avec et sans
+  KVM, qui démarre dans les deux cas (Basalte 0.17.2).
+
 ## 12. Laissé aux plans
 
 - Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.
@@ -884,6 +964,7 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
 | R6 | Construction trop lente pour développer le bureau sur Silex | mesures consignées ; la compilation croisée depuis l'hôte reste possible à tout moment, mêmes sources |
 | R7 | cg_clif émet du SSE dans le noyau | `check-codegen` dès 5.1 ; correctif de cg_clif ou preuve 5.6 limitée à l'espace utilisateur, sur décision du propriétaire (7.4) |
 | R8 | Le correctif de `rustc` (statique) grossit au point que chaque montée de version coûte des jours | une seule montée de version, au début de 4.1, puis gel jusqu'à la fin de 5.7 (Q11) ; série mesurée à chaque jalon |
+| R9 | Les cadres de pile de Cranelift sont deux à quatre fois ceux de LLVM (noyau : `Kernel::new` 32 Kio contre 8,6) | pile de démarrage du noyau avec marge et page de garde (Basalte) ; plus tard, réduction des cadres dans cg_clif (partage des emplacements, copies évitées), à la feuille de route |
 
 ## 14. Points à vérifier
 

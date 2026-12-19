@@ -1,0 +1,85 @@
+--- a/compiler/rustc_codegen_cranelift/src/debuginfo/unwind.rs
++++ b/compiler/rustc_codegen_cranelift/src/debuginfo/unwind.rs
+@@ -22,10 +22,15 @@
+     endian: RunTimeEndian,
+     frame_table: FrameTable,
+     cie_id: Option<CieId>,
++    /// Whether code can unwind (`panic = unwind`): only then do the tables name a personality
++    /// function and an LSDA. With `panic = abort` (e.g. a kernel without an unwinder), the
++    /// personality function is not linked in.
++    unwinding: bool,
+ }
+ 
+ impl UnwindContext {
+-    pub(crate) fn new(module: &mut dyn Module, pic_eh_frame: bool) -> Self {
++    pub(crate) fn new(module: &mut dyn Module, pic_eh_frame: bool, unwinding: bool) -> Self {
++        let unwinding = cfg!(feature = "unwinding") && unwinding;
+         let endian = match module.isa().endianness() {
+             Endianness::Little => RunTimeEndian::Little,
+             Endianness::Big => RunTimeEndian::Big,
+@@ -42,7 +47,7 @@
+             cie.fde_address_encoding = ptr_encoding;
+ 
+             // FIXME only add personality function and lsda when necessary: https://github.com/rust-lang/rust/blob/1f76d219c906f0112bb1872f33aa977164c53fa6/compiler/rustc_codegen_ssa/src/mir/mod.rs#L200-L204
+-            if cfg!(feature = "unwinding") {
++            if unwinding {
+                 let code_ptr_encoding = if pic_eh_frame {
+                     if module.isa().triple().architecture == target_lexicon::Architecture::X86_64 {
+                         gimli::DwEhPe(
+@@ -111,7 +116,7 @@
+             None
+         };
+ 
+-        UnwindContext { endian, frame_table, cie_id }
++        UnwindContext { endian, frame_table, cie_id, unwinding }
+     }
+ 
+     pub(crate) fn add_function(
+@@ -141,7 +146,7 @@
+                 let mut fde = unwind_info.to_fde(address_for_func(func_id));
+ 
+                 // FIXME only add personality function and lsda when necessary: https://github.com/rust-lang/rust/blob/1f76d219c906f0112bb1872f33aa977164c53fa6/compiler/rustc_codegen_ssa/src/mir/mod.rs#L200-L204
+-                if cfg!(feature = "unwinding") {
++                if self.unwinding {
+                     // FIXME use unique symbol name derived from function name
+                     let lsda = module.declare_anonymous_data(false, false).unwrap();
+ 
+--- a/compiler/rustc_codegen_cranelift/src/driver/aot.rs
++++ b/compiler/rustc_codegen_cranelift/src/driver/aot.rs
+@@ -145,7 +145,11 @@
+         sess.opts.unstable_opts.function_sections.unwrap_or(default_function_sections),
+     );
+ 
+-    UnwindModule::new(ObjectModule::new(builder), true)
++    UnwindModule::new(
++        ObjectModule::new(builder),
++        true,
++        sess.panic_strategy() == rustc_target::spec::PanicStrategy::Unwind,
++    )
+ }
+ 
+ fn emit_cgu(
+--- a/compiler/rustc_codegen_cranelift/src/driver/jit.rs
++++ b/compiler/rustc_codegen_cranelift/src/driver/jit.rs
+@@ -24,7 +24,7 @@
+     let mut jit_builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+     crate::compiler_builtins::register_functions_for_jit(&mut jit_builder);
+     jit_builder.symbol_lookup_fn(dep_symbol_lookup_fn(tcx.sess, crate_info.clone()));
+-    let mut jit_module = UnwindModule::new(JITModule::new(jit_builder), false);
++    let mut jit_module = UnwindModule::new(JITModule::new(jit_builder), false, true);
+ 
+     let cx = DebugContext::new(tcx, jit_module.isa(), false, "dummy_cgu_name");
+ 
+--- a/compiler/rustc_codegen_cranelift/src/unwind_module.rs
++++ b/compiler/rustc_codegen_cranelift/src/unwind_module.rs
+@@ -17,8 +17,8 @@
+ }
+ 
+ impl<T: Module> UnwindModule<T> {
+-    pub(crate) fn new(mut module: T, pic_eh_frame: bool) -> Self {
+-        let unwind_context = UnwindContext::new(&mut module, pic_eh_frame);
++    pub(crate) fn new(mut module: T, pic_eh_frame: bool, unwinding: bool) -> Self {
++        let unwind_context = UnwindContext::new(&mut module, pic_eh_frame, unwinding);
+         UnwindModule { module, unwind_context }
+     }
+ }

@@ -45,9 +45,241 @@
      fn loadable_segment_alignment(&self) -> Alignment {
          if self.nmagic {
              return Alignment { exponent: 0 };
+--- a/src/elf.rs
++++ b/src/elf.rs
+@@ -679,6 +679,9 @@
+     const RELRO_PADDING_SECTION_ID: Option<OutputSectionId> =
+         Some(output_section_id::RELRO_PADDING);
+ 
++    const SCRIPT_PLACEABLE_SYNTHETIC_SECTIONS: &'static [(&'static [u8], OutputSectionId)] =
++        &[(secnames::GOT_SECTION_NAME, output_section_id::GOT)];
++
+     const CUSTOM_PHDR_EXCLUDED_SECTION_IDS: &'static [OutputSectionId] = &[
+         output_section_id::PROGRAM_HEADERS,
+         output_section_id::SECTION_HEADERS,
+@@ -2288,8 +2291,15 @@
+             secnames::COMMENT_SECTION_NAME,
+             output_section_id::COMMENT,
+         ));
++        // Symbol, string, group and relocation tables of input files are never copied, whatever
++        // the script says: like GNU ld, `.symtab 0 : { *(.symtab) }` only names the output table
++        // that the linker writes. These rules come before those of the script.
+         for rule in LINKER_MANAGED_SECTION_RULES {
+-            rule_builder.add_section_rule(rule.clone());
++            if is_linker_written_table(rule) {
++                rule_builder.add_leading_section_rule(rule.clone());
++            } else {
++                rule_builder.add_section_rule(rule.clone());
++            }
+         }
+     }
+ 
+@@ -2517,7 +2527,7 @@
+ 
+             for id in &script.parsed.ordered_sections {
+                 let info = output_sections.section_infos.get(*id);
+-                for phdr in &info.phdrs {
++                for phdr in segment_names(info) {
+                     if phdr == b"NONE" {
+                         continue;
+                     }
+@@ -2549,8 +2559,7 @@
+         let mut first_ro: Option<&SegmentEntry> = None;
+ 
+         for (pos, id) in ordered_sections.iter().enumerate() {
+-            let phdrs = &output_sections.section_infos.get(*id).phdrs;
+-            for &phdr_name in phdrs {
++            for &phdr_name in segment_names(output_sections.section_infos.get(*id)) {
+                 let Some(entry) = segments_map.get(phdr_name) else {
+                     continue;
+                 };
+@@ -2606,6 +2615,11 @@
+         for (pos, section_id) in ordered_sections.iter().enumerate() {
+             let section_id = *section_id;
+ 
++            // Assignments to the location counter before the section (`. = ALIGN(...)`) come
++            // before the start of a segment that the section begins, so that the segment starts
++            // where the section does.
++            builder.emit_location_counters_of(section_id);
++
+             for (seg_idx, segment) in starts.iter().enumerate().take(num_phdrs) {
+                 if *segment == Some(pos) {
+                     builder.push_event(OrderEvent::SegmentStart(ProgramSegmentId::new(seg_idx)));
+@@ -2841,6 +2855,19 @@
+ /// support relr. glibc will error at startup if we use relr and don't reference the version. If
+ /// we're not linking against glibc, then the symbol (and version) will be absent. This is not an
+ /// error and the binary will work fine provided the dynamic loader supports relr.
++/// The PHDRS that a section of a linker script belongs to. As with GNU ld, a section that isn't
++/// allocated (`.symtab 0 : { *(.symtab) }`) is in no segment, even when it inherits the segments
++/// of the section before it.
++fn segment_names<'info, 'data, P: Platform>(
++    info: &'info SectionOutputInfo<'data, P>,
++) -> &'info [&'data [u8]] {
++    if info.section_attributes.is_alloc() {
++        &info.phdrs
++    } else {
++        &[]
++    }
++}
++
+ fn load_glibc_abi_dt_relr_version<C: ElfClass>(
+     groups: &mut [layout::GroupState<'_, Elf<C>>],
+     symbol_db: &SymbolDb<Elf<C>>,
+@@ -6317,6 +6344,22 @@
+     ),
+ ];
+ 
++/// Whether `rule` is for a table that the linker writes itself (symbols, strings, groups,
++/// relocations): such input sections are never placed by a linker script.
++fn is_linker_written_table(rule: &SectionRule<'_>) -> bool {
++    [
++        secnames::RELA_SECTION_NAME,
++        secnames::CREL_SECTION_NAME,
++        secnames::STRTAB_SECTION_NAME,
++        secnames::SYMTAB_SECTION_NAME,
++        secnames::SHSTRTAB_SECTION_NAME,
++        secnames::GROUP_SECTION_NAME,
++        secnames::SYMTAB_SHNDX_SECTION_NAME,
++    ]
++    .iter()
++    .any(|name| rule.name_bytes() == *name)
++}
++
+ /// Rules for input sections that the linker processes itself instead of copying them into an output
+ /// section.
+ const LINKER_MANAGED_SECTION_RULES: &[SectionRule<'static>] = &[
+--- a/src/elf_writer.rs
++++ b/src/elf_writer.rs
+@@ -3933,7 +3933,8 @@
+         }
+     });
+ 
+-    if layout.args().should_write_linker_identity {
++    if layout.args().should_write_linker_identity && !layout.output_sections.linker_identity_discarded
++    {
+         // Write linker identity into .comment section.
+         let comment_buffer = buffers.get_mut(
+             output_section_id::COMMENT.part_id_with_alignment::<elf::Elf<C>>(alignment::MIN),
+--- a/src/elf_x86_64.rs
++++ b/src/elf_x86_64.rs
+@@ -178,6 +178,27 @@
+             };
+         }
+ 
++        // Going directly to a non-interposable symbol instead of via its PLT entry doesn't change
++        // any instruction bytes, so it applies wherever the relocation is, including code placed in
++        // a non-executable section (e.g. code that is copied elsewhere before it runs).
++        match relocation_kind {
++            object::elf::R_X86_64_PLT32 if !interposable => {
++                return Some(Relaxation {
++                    kind: RelaxationKind::NoOp,
++                    rel_info: rel_info_from_type!(object::elf::R_X86_64_PC32),
++                    mandatory: output_kind.is_static_executable(),
++                });
++            }
++            object::elf::R_X86_64_PLTOFF64 if !interposable => {
++                return Some(Relaxation {
++                    kind: RelaxationKind::NoOp,
++                    rel_info: rel_info_from_type!(object::elf::R_X86_64_GOTOFF64),
++                    mandatory: output_kind.is_static_executable(),
++                });
++            }
++            _ => {}
++        }
++
+         // All relaxations below only apply to executable code, so we shouldn't attempt them if a
+         // relocation is in a non-executable section.
+         if !section_flags.contains(shf::EXECINSTR) {
+@@ -355,20 +376,7 @@
+                     _ => {}
+                 }
+             }
+-            object::elf::R_X86_64_PLT32 if !interposable => {
+-                return Some(Relaxation {
+-                    kind: RelaxationKind::NoOp,
+-                    rel_info: rel_info_from_type!(object::elf::R_X86_64_PC32),
+-                    mandatory: output_kind.is_static_executable(),
+-                });
+-            }
+-            object::elf::R_X86_64_PLTOFF64 if !interposable => {
+-                return Some(Relaxation {
+-                    kind: RelaxationKind::NoOp,
+-                    rel_info: rel_info_from_type!(object::elf::R_X86_64_GOTOFF64),
+-                    mandatory: output_kind.is_static_executable(),
+-                });
+-            }
++
+             object::elf::R_X86_64_TLSGD if !interposable && output_kind.is_executable() => {
+                 let kind = match TlsGdForm::identify(section_bytes, offset)? {
+                     TlsGdForm::Regular | TlsGdForm::RegularNoPlt => {
+--- a/src/expression_eval.rs
++++ b/src/expression_eval.rs
+@@ -106,8 +106,17 @@
+             Ok(id_end - primary_start)
+         }
+         SymbolLoc::SectionEnd(id) => {
+-            let layout = section_layouts.get(*id);
+-            Ok(layout.mem_offset + layout.mem_size)
++            // The end of the whole output section, including its secondary sections (contents
++            // placed after an assignment to `.` inside the section).
++            Ok(output_sections
++                .ids_with_info()
++                .filter(|(section_id, _)| output_sections.primary_output_section(*section_id) == *id)
++                .map(|(section_id, _)| {
++                    let layout = section_layouts.get(section_id);
++                    layout.mem_offset + layout.mem_size
++                })
++                .max()
++                .unwrap_or(0))
+         }
+         SymbolLoc::FirstSection | SymbolLoc::None => Ok(0),
+         SymbolLoc::LocationCounter(idx, section_id) => {
 --- a/src/layout.rs
 +++ b/src/layout.rs
-@@ -5344,6 +5344,11 @@
+@@ -3079,6 +3079,7 @@
+         scope: &Scope<'scope>,
+     ) -> Result {
+         if resources.symbol_db.args.should_write_linker_identity()
++            && !resources.output_sections.linker_identity_discarded
+             && let Some(comment_section_id) = P::COMMENT_SECTION_ID
+         {
+             // Allocate space to store the identity of the linker in the .comment section.
+@@ -3499,6 +3500,7 @@
+             .finalise_layout(memory_offsets, resolutions_out, resources)?;
+ 
+         if resources.symbol_db.args.should_write_linker_identity()
++            && !resources.output_sections.linker_identity_discarded
+             && let Some(comment_section_id) = P::COMMENT_SECTION_ID
+         {
+             memory_offsets.increment(
+@@ -5268,6 +5270,7 @@
+         OutputSectionMap::with_size(output_sections.num_sections());
+ 
+     let mut pending_location = None;
++    let mut open_segments = 0usize;
+     let mut resolved_lc = vec![Default::default(); output_order.num_location_counters()];
+     if !resolved_lc.is_empty() {
+         resolved_lc[0] = ResolvedLocationCounter {
+@@ -5319,12 +5322,17 @@
+                 pending_location = Some(value);
+             }
+             OrderEvent::SegmentStart(segment_id) => {
++                open_segments += 1;
+                 if program_segments.is_load_segment(segment_id) {
+                     let segment_alignment = segment_alignments
+                         .get(&segment_id)
+                         .copied()
+                         .unwrap_or_else(|| args.loadable_segment_alignment());
+-                    if let Some(addr) = pending_location {
++                    // With PHDRS, the linker script decides addresses: the segment starts at the
++                    // location counter, and only the file offset moves to match it.
++                    let script_address = pending_location
++                        .or(output_order.has_custom_phdrs().then_some(mem_offset));
++                    if let Some(addr) = script_address {
+                         // The OrderEvent::SetLocation is ELF-specific only.
+                         mem_offset = addr;
+                         lma_offset = mem_offset;
+@@ -5344,11 +5352,22 @@
                              &mut file_offset,
                              &mut lma_offset,
                          );
@@ -59,9 +291,273 @@
                      }
                  }
              }
+-            OrderEvent::SegmentEnd(_) => {}
++            OrderEvent::SegmentEnd(_) => {
++                open_segments = open_segments.saturating_sub(1);
++            }
+             OrderEvent::Section(section_id) => {
++                // With PHDRS, a section outside every segment (the file and program headers, unless
++                // the script asks for them with FILEHDR or PHDRS) takes room in the file only.
++                let outside_segments = (output_order.has_custom_phdrs() && open_segments == 0)
++                    .then_some((mem_offset, lma_offset));
+                 let section_info = output_sections.output_info(section_id);
+                 let section_offset = pending_location.take();
+ 
+@@ -5419,7 +5438,10 @@
+                         let alignment = part_id.alignment(output_sections).min(max_alignment);
+                         let merge_target = output_sections.primary_output_section(section_id);
+                         let section_flags = output_sections.section_flags(merge_target);
+-                        let mem_size = if Some(section_id) == P::RELRO_PADDING_SECTION_ID {
++                        // With PHDRS, the script lays out RELRO itself: no padding is added.
++                        let mem_size = if Some(section_id) == P::RELRO_PADDING_SECTION_ID
++                            && !output_order.has_custom_phdrs()
++                        {
+                             let page_alignment = args.loadable_segment_alignment();
+                             let aligned_offset = page_alignment.align_up(mem_offset);
+                             aligned_offset - mem_offset
+@@ -5537,6 +5559,10 @@
+                     }
+                     region.used = mem_offset - region.origin;
+                 }
++                if let Some((mem, lma)) = outside_segments {
++                    mem_offset = mem;
++                    lma_offset = lma;
++                }
+             }
+         }
+     }
+--- a/src/layout_rules.rs
++++ b/src/layout_rules.rs
+@@ -227,11 +227,19 @@
+                                     match contents_cmd {
+                                         ContentsCommand::Matcher(matcher) => {
+                                             for pattern in &matcher.input_section_name_patterns {
+-                                                self.add_section_rule(SectionRule::new(
++                                                let rule = SectionRule::new(
+                                                     pattern.name,
+                                                     matcher.input_file_pattern,
+                                                     crate::layout_rules::SectionRuleOutcome::Discard,
+-                                                )?);
++                                                )?;
++                                                if P::COMMENT_SECTION_ID.is_some()
++                                                    && matcher.input_file_pattern.is_none()
++                                                    && rule.matches(b".comment", None)
++                                                {
++                                                    output_sections.linker_identity_discarded =
++                                                        true;
++                                                }
++                                                self.add_section_rule(rule);
+                                             }
+                                         }
+                                         _ => crate::bail!("Illegal use of /DISCARD/ section"),
+@@ -337,6 +345,15 @@
+                                                 matcher.input_file_pattern,
+                                                 outcome,
+                                             )?);
++
++                                            if let Some(&(_, synthetic)) =
++                                                P::SCRIPT_PLACEABLE_SYNTHETIC_SECTIONS
++                                                    .iter()
++                                                    .find(|(name, _)| *name == pattern.name)
++                                            {
++                                                output_sections
++                                                    .place_synthetic_section(synthetic, section_id);
++                                            }
+                                         }
+ 
+                                         last_section_id = Some(section_id);
+@@ -496,9 +513,19 @@
+     pub(crate) fn add_section_rule(&mut self, rule: SectionRule<'data>) {
+         self.rules.push(rule);
+     }
++
++    /// Adds a rule that takes precedence over every rule added so far.
++    pub(crate) fn add_leading_section_rule(&mut self, rule: SectionRule<'data>) {
++        self.rules.insert(0, rule);
++    }
+ }
+ 
+ impl<'data> SectionRule<'data> {
++    /// The section name, or name prefix, that the rule matches.
++    pub(crate) fn name_bytes(&self) -> &[u8] {
++        self.name_matcher.prefix_bytes()
++    }
++
+     pub(crate) fn new(
+         pattern: &'data [u8],
+         input_file_pattern: Option<&'data [u8]>,
+--- a/src/output_section_id.rs
++++ b/src/output_section_id.rs
+@@ -111,6 +111,10 @@
+ 
+     rosegment: bool,
+ 
++    /// Whether a linker script discards `.comment`, in which case the linker doesn't write its
++    /// identity there either.
++    pub(crate) linker_identity_discarded: bool,
++
+     output_kind: OutputKind,
+ }
+ 
+@@ -144,6 +148,8 @@
+     has_custom_phdrs: bool,
+     location_counters: &'scope [crate::layout_rules::LocationCounter<'data>],
+     last_location_counter: Option<LocationCounterIndex>,
++    /// Location counters before this index have already been emitted.
++    emitted_location_counters: LocationCounterIndex,
+ }
+ 
+ impl<'scope, 'data, P: Platform> OutputOrderBuilder<'scope, 'data, P> {
+@@ -165,6 +171,17 @@
+             has_custom_phdrs,
+             location_counters,
+             last_location_counter: location_counters.last().map(|_| 0),
++            emitted_location_counters: 0,
++        }
++    }
++
++    /// Emits the location counter assignments that precede `section_id` in the linker script,
++    /// so that they take effect before any segment that the section starts. `add_section` then
++    /// doesn't emit them again.
++    pub(crate) fn emit_location_counters_of(&mut self, section_id: OutputSectionId) {
++        if let Some(ref loc_info) = self.output_sections.output_info(section_id).location_info {
++            let (lc_start, lc_stop) = loc_info.location_counters;
++            self.emit_location_counters(lc_start, lc_stop);
+         }
+     }
+ 
+@@ -173,6 +190,10 @@
+         lc_start: LocationCounterIndex,
+         lc_end: LocationCounterIndex,
+     ) {
++        // Location counters already emitted (see `emit_location_counters_of`) are not emitted
++        // again.
++        let lc_start = lc_start.max(self.emitted_location_counters);
++        self.emitted_location_counters = self.emitted_location_counters.max(lc_end);
+         for idx in lc_start..lc_end {
+             let lc = &self.location_counters[idx];
+             match lc {
+@@ -239,20 +260,51 @@
+         // stable ordering: tie-break by original index
+         let mut keyed: Vec<(u16, OutputSectionId)> = secondaries
+             .iter()
+-            .map(|&sid| {
++            .filter_map(|&sid| {
+                 // default: put non-initfini after all initfini, and keep their relative order
+                 let key_pri = match self.output_sections.secondary_order(sid) {
+-                    Some(crate::output_section_id::SecondaryOrder::InitFini { priority }) => {
+-                        priority
+-                    }
++                    Some(SecondaryOrder::InitFini { priority }) => priority,
++                    Some(SecondaryOrder::After(_)) => return None,
+                     None => u16::MAX,
+                 };
+-                (key_pri, sid)
++                Some((key_pri, sid))
+             })
+             .collect();
+         keyed.sort_by_key(|(pri, _sid)| *pri);
++        let mut ordered: Vec<OutputSectionId> = keyed.into_iter().map(|(_, sid)| sid).collect();
+ 
+-        for (_pri, sid) in keyed {
++        // Sections that a linker script placed after another one. `section_id` itself comes
++        // before all of its secondaries.
++        let mut placed: Vec<(OutputSectionId, OutputSectionId)> = secondaries
++            .iter()
++            .filter_map(|&sid| match self.output_sections.secondary_order(sid) {
++                Some(SecondaryOrder::After(anchor)) => Some((anchor, sid)),
++                _ => None,
++            })
++            .collect();
++        while !placed.is_empty() {
++            let before = placed.len();
++            placed.retain(|&(anchor, sid)| {
++                let position = if anchor == section_id {
++                    Some(0)
++                } else {
++                    ordered.iter().position(|&o| o == anchor).map(|p| p + 1)
++                };
++                match position {
++                    Some(position) => {
++                        ordered.insert(position, sid);
++                        false
++                    }
++                    None => true,
++                }
++            });
++            if placed.len() == before {
++                // Anchors that aren't emitted: keep the remaining sections, in order, at the end.
++                ordered.extend(placed.drain(..).map(|(_, sid)| sid));
++            }
++        }
++
++        for sid in ordered {
+             let sec_info = self.output_sections.output_info(sid);
+             if let Some(ref loc_info) = sec_info.location_info {
+                 let (lc_start, lc_stop) = loc_info.location_counters;
+@@ -694,6 +746,9 @@
+ #[derive(Debug, Clone, Copy)]
+ pub(crate) enum SecondaryOrder {
+     InitFini { priority: u16 },
++    /// Placed by a linker script immediately after the given section (the primary section or one
++    /// of its secondaries).
++    After(OutputSectionId),
+ }
+ 
+ impl<'data, P: Platform> OutputSections<'data, P> {
+@@ -824,6 +879,30 @@
+             })
+     }
+ 
++    /// Makes the synthetic section `synthetic` part of the output section that contains `after`,
++    /// immediately after it, as when a linker script names it as an input section (`*(.got)`).
++    /// Its own secondary sections follow it.
++    pub(crate) fn place_synthetic_section(
++        &mut self,
++        synthetic: OutputSectionId,
++        after: OutputSectionId,
++    ) {
++        let primary_id = self.primary_output_section(after);
++        let mut followers = Vec::new();
++        self.section_infos.for_each(|id, info| {
++            if matches!(info.kind, SectionKind::Secondary(p) if p == synthetic) {
++                followers.push(id);
++            }
++        });
++        let mut previous = after;
++        for id in std::iter::once(synthetic).chain(followers) {
++            let info = self.section_infos.get_mut(id);
++            info.kind = SectionKind::Secondary(primary_id);
++            info.secondary_order = Some(SecondaryOrder::After(previous));
++            previous = id;
++        }
++    }
++
+     pub(crate) fn add_secondary_section(
+         &mut self,
+         primary_id: OutputSectionId,
+@@ -857,6 +936,7 @@
+             output_section_indexes: Default::default(),
+             init_fini_by_priority: HashMap::new(),
+             rosegment: true,
++            linker_identity_discarded: false,
+             output_kind,
+         }
+     }
 --- a/src/platform.rs
 +++ b/src/platform.rs
-@@ -1546,6 +1546,12 @@
+@@ -295,6 +295,10 @@
+     const SFRAME_SECTION_ID: Option<OutputSectionId> = None;
+     const RELRO_PADDING_SECTION_ID: Option<OutputSectionId> = None;
+ 
++    /// Sections that the linker synthesises (rather than copying from input files) but that a
++    /// linker script may place by naming them as input sections, e.g. `*(.got)`.
++    const SCRIPT_PLACEABLE_SYNTHETIC_SECTIONS: &'static [(&'static [u8], OutputSectionId)] = &[];
++
+     const CUSTOM_PHDR_EXCLUDED_SECTION_IDS: &'static [OutputSectionId] = &[];
+     const PACKED_SECTION_IDS: &'static [OutputSectionId] = &[];
+     const VERIFY_IGNORE_SECTION_IDS: &'static [OutputSectionId] = &[];
+@@ -1546,6 +1550,12 @@
  
      fn loadable_segment_alignment(&self) -> Alignment;
  
@@ -74,3 +570,21 @@
      fn should_merge_sections(&self) -> bool;
  
      fn dependency_file(&self) -> Option<&Path> {
+--- a/src/resolution.rs
++++ b/src/resolution.rs
+@@ -1335,6 +1335,15 @@
+     };
+ 
+     match rule_outcome {
++        // `--strip-debug` also drops debug sections that a linker script places, e.g.
++        // `.debug_info 0 : { *(.debug_info) }`, as GNU ld does.
++        SectionRuleOutcome::Section(_)
++            if args.should_strip_debug()
++                && !input_section.is_alloc()
++                && section_name.starts_with(b".debug_") =>
++        {
++            return Ok((SectionSlot::Discard, crate::part_id::UNMAPPED));
++        }
+         SectionRuleOutcome::Section(output_info) => {
+             part_id = if output_info.section_id.is_regular::<P>() {
+                 output_info

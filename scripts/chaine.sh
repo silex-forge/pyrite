@@ -39,6 +39,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
+source scripts/commun.sh
 version=1.96.0
 archive_sum=b99ce16cdf0ecfc761b585ac84d131b46733465a02f8ecd0ff2de9713c62ee09
 work="$root/target/chaine"
@@ -57,7 +58,7 @@ fingerprint="$(
 if [[ ! -f "$tree/.pyrite-empreinte" || "$(cat "$tree/.pyrite-empreinte")" != "$fingerprint" ]]; then
     mkdir -p "$work"
     if [[ ! -f "$archive" ]] || ! echo "$archive_sum  $archive" | sha256sum -c --quiet; then
-        curl -fsSL -o "$archive" "https://static.rust-lang.org/dist/rustc-$version-src.tar.xz"
+        reseau curl -fsSL -o "$archive" "https://static.rust-lang.org/dist/rustc-$version-src.tar.xz"
         echo "$archive_sum  $archive" | sha256sum -c --quiet
     fi
     # Sources dépaquetées et corrigées à part, puis recopiées dans l'arbre

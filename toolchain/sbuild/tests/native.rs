@@ -43,7 +43,7 @@ fn normalize(plan: &Value) -> BTreeMap<String, Value> {
                 t["kind"].as_array().unwrap().iter().any(|k| {
                     matches!(
                         k.as_str(),
-                        Some("lib" | "rlib" | "proc-macro" | "custom-build")
+                        Some("lib" | "rlib" | "proc-macro" | "custom-build" | "bin")
                     )
                 })
             })

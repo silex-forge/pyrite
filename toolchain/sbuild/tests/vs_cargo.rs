@@ -627,3 +627,76 @@ fn essais_comme_cargo() {
         "{text}"
     );
 }
+
+/// Le noyau de Basalte, un exécutable avec script de construction (`-T
+/// linker.ld` par `rustc-link-arg`) : `sbuild build -v` lance les mêmes
+/// commandes que `cargo build -v` (bibliothèques, script, exécutable), aux
+/// empreintes de nommage près, et le noyau qu'il pose sous son nom a les
+/// segments que le script d'édition de liens place, aux mêmes adresses que
+/// celui de cargo. (Pas identique à l'octet : les empreintes entrent dans
+/// les noms des symboles, et l'ordre du code en dépend.)
+#[test]
+fn noyau_de_basalte() {
+    let ws = basalte();
+    assert!(
+        ws.join("kernel").is_dir(),
+        "{}: no Basalte copy",
+        ws.display()
+    );
+    let dir = scratch("noyau");
+    let plan = dir.join("plan.json");
+    make_plan(&ws, &plan);
+    let t = dir.join("t");
+    let args = ["-p", "basalte-kernel", "--release"];
+    let expected = cargo(&ws, &t, &args);
+    let elf = t.join(TARGET).join("release/basalte-kernel");
+    let cargo_elf = fs::read(&elf).unwrap();
+    fs::remove_dir_all(&t).unwrap();
+    let mut ours = args.to_vec();
+    ours.push("-v");
+    let (ok, text) = sbuild(&ws, &plan, &t, &ours);
+    assert!(ok, "sbuild failed:\n{text}");
+    let got = running(&text);
+    assert_eq!(
+        got.keys().collect::<Vec<_>>(),
+        expected.keys().collect::<Vec<_>>(),
+        "units"
+    );
+    for (unit, a) in &expected {
+        assert_eq!(&got[unit], a, "{unit}");
+    }
+    assert!(
+        expected
+            .values()
+            .any(|a| a.iter().any(|w| w.starts_with("link-arg=-T"))),
+        "no linker script in cargo's commands"
+    );
+    let ours = fs::read(&elf).unwrap();
+    assert!(!load_addresses(&ours).is_empty());
+    assert_eq!(
+        load_addresses(&ours),
+        load_addresses(&cargo_elf),
+        "segments"
+    );
+    println!(
+        "noyau : {} unités, mêmes commandes que cargo, segments aux mêmes adresses",
+        expected.len()
+    );
+}
+
+/// Point d'entrée, puis adresse virtuelle et droits de chaque segment
+/// `PT_LOAD` d'un ELF64.
+fn load_addresses(elf: &[u8]) -> Vec<(u64, u32)> {
+    let u16_at = |at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap());
+    let u32_at = |at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+    let u64_at = |at: usize| u64::from_le_bytes(elf[at..at + 8].try_into().unwrap());
+    let (phoff, phentsize, phnum) = (u64_at(32) as usize, u16_at(54) as usize, u16_at(56));
+    let mut out = vec![(u64_at(24), 0)];
+    for i in 0..usize::from(phnum) {
+        let h = phoff + i * phentsize;
+        if u32_at(h) == 1 {
+            out.push((u64_at(h + 16), u32_at(h + 4)));
+        }
+    }
+    out
+}

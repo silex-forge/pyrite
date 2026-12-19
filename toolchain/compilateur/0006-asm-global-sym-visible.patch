@@ -1,0 +1,59 @@
+--- a/compiler/rustc_codegen_cranelift/src/driver/mod.rs
++++ b/compiler/rustc_codegen_cranelift/src/driver/mod.rs
+@@ -21,6 +21,7 @@
+ ) {
+     tcx.prof.generic_activity("predefine functions").run(|| {
+         let is_compiler_builtins = tcx.is_compiler_builtins(LOCAL_CRATE);
++        let global_asm_syms = global_asm_sym_fns(tcx, mono_items);
+         for &(mono_item, data) in mono_items {
+             match mono_item {
+                 MonoItem::Fn(instance) => {
+@@ -28,12 +29,18 @@
+                     let _inst_guard = crate::PrintOnPanic(|| format!("{:?} {}", instance, name));
+                     let sig =
+                         get_function_sig(tcx, module.target_config().default_call_conv, instance);
+-                    let linkage = crate::linkage::get_clif_linkage(
++                    let mut linkage = crate::linkage::get_clif_linkage(
+                         mono_item,
+                         data.linkage,
+                         data.visibility,
+                         is_compiler_builtins,
+                     );
++                    // Global asm is assembled into a separate object file: a function that it
++                    // names through a `sym` operand must be visible from there. LLVM keeps the
++                    // asm in the same module, where an internal symbol is enough.
++                    if linkage == Linkage::Local && global_asm_syms.contains(&instance.def_id()) {
++                        linkage = Linkage::Hidden;
++                    }
+                     let is_naked = tcx
+                         .codegen_instance_attrs(instance.def)
+                         .flags
+@@ -51,6 +58,28 @@
+     });
+ }
+ 
++/// The functions that the global asm items of this codegen unit name through `sym` operands.
++fn global_asm_sym_fns<'tcx>(
++    tcx: TyCtxt<'tcx>,
++    mono_items: &[(MonoItem<'tcx>, MonoItemData)],
++) -> Vec<DefId> {
++    let mut fns = Vec::new();
++    for &(mono_item, _) in mono_items {
++        let MonoItem::GlobalAsm(item_id) = mono_item else { continue };
++        let rustc_hir::ItemKind::GlobalAsm { asm, .. } = tcx.hir_item(item_id).kind else {
++            continue;
++        };
++        for (op, _) in asm.operands {
++            if let rustc_hir::InlineAsmOperand::SymFn { expr } = *op
++                && let ty::FnDef(def_id, _) = *tcx.typeck(item_id.owner_id).expr_ty(expr).kind()
++            {
++                fns.push(def_id);
++            }
++        }
++    }
++    fns
++}
++
+ struct MeasuremeProfiler(SelfProfilerRef);
+ 
+ struct TimingGuard {

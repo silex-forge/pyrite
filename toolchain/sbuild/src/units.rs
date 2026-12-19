@@ -26,6 +26,8 @@ pub enum Kind {
     ScriptRun,
     /// Les essais de la bibliothèque (`--test`), un exécutable.
     Test,
+    /// Un exécutable du paquet (`[[bin]]`, `src/main.rs`).
+    Bin,
 }
 
 /// Ce que `rustc` produit pour une unité.
@@ -65,6 +67,9 @@ pub struct Unit {
     pub manifest_dir: PathBuf,
     /// Clé `links` du paquet (`DEP_<links>_*` des scripts dépendants).
     pub links: Option<String>,
+    /// Exécutable : la copie sous son nom, dans le dossier du profil
+    /// (comme cargo, `target/<cible>/release/<nom>`).
+    pub uplift: Option<PathBuf>,
 }
 
 impl Unit {
@@ -98,6 +103,7 @@ impl Unit {
             Kind::ScriptBuild => format!("build-{}-{}", self.package, self.hash),
             Kind::ScriptRun => format!("run-{}-{}", self.package, self.hash),
             Kind::Test => format!("test-{}-{}", self.crate_name, self.hash),
+            Kind::Bin => format!("bin-{}-{}", self.crate_name, self.hash),
         }
     }
 
@@ -114,6 +120,12 @@ impl Unit {
         match self.kind {
             Kind::Lib => vec![self.rlib(), self.rmeta()],
             Kind::ScriptBuild | Kind::Test => vec![self.executable()],
+            Kind::Bin => self
+                .uplift
+                .iter()
+                .cloned()
+                .chain([self.executable()])
+                .collect(),
             Kind::ScriptRun => vec![self.out_dir.clone()],
         }
     }
@@ -470,6 +482,7 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
     }
 
     let mut index: BTreeMap<Key, usize> = BTreeMap::new();
+    let mut scripts: BTreeMap<Key, Option<usize>> = BTreeMap::new();
     let mut units: Vec<Unit> = Vec::new();
     for key in order {
         let (ctx, id) = (key.0, key.1.clone());
@@ -480,16 +493,16 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
                 pkg.name
             ));
         }
-        let lib = pkg
-            .lib()
-            .ok_or_else(|| format!("`{}` has no library", pkg.name))?;
-        if lib.crate_types.iter().any(|t| t != "lib" && t != "rlib") {
+        let lib = pkg.lib();
+        if let Some(lib) = lib
+            && lib.crate_types.iter().any(|t| t != "lib" && t != "rlib")
+        {
             return Err(format!(
                 "`{}`: crate type {:?} not supported yet",
                 pkg.name, lib.crate_types
             ));
         }
-        let crate_name = lib.name.replace('-', "_");
+        let crate_name = lib.map_or(&pkg.name, |l| &l.name).replace('-', "_");
         let features: Vec<&String> = act.features[&key].iter().collect();
         let feature_list: Vec<&str> = features.iter().map(|f| f.as_str()).collect();
         let all = links(plan, act, &key);
@@ -558,6 +571,7 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
                 out_dir,
                 manifest_dir: pkg.dir.clone(),
                 links: pkg.links.clone(),
+                uplift: None,
             });
             let run_hash = short_hash(&[pkg.key.as_str(), "run", s.target, &hash]);
             let run_dir = c
@@ -585,9 +599,16 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
                 out_dir: run_dir,
                 manifest_dir: pkg.dir.clone(),
                 links: pkg.links.clone(),
+                uplift: None,
             });
             script = Some(run);
         }
+        scripts.insert(key.clone(), script);
+        // Un paquet sans bibliothèque (un exécutable seul) : ses
+        // exécutables, plus bas.
+        let Some(lib) = lib else {
+            continue;
+        };
 
         let dep_hashes: Vec<&str> = normal
             .iter()
@@ -646,7 +667,86 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
             out_dir,
             manifest_dir: pkg.dir.clone(),
             links: pkg.links.clone(),
+            uplift: None,
         });
+    }
+
+    // Les exécutables des paquets demandés (cargo ne construit que les
+    // leurs), avec la bibliothèque du paquet s'il en a une.
+    let primaries: Vec<Key> = act
+        .features
+        .keys()
+        .filter(|k| k.0 == Ctx::Target && s.primary.contains(&plan.packages[&k.1].name))
+        .cloned()
+        .collect();
+    for key in &primaries {
+        let pkg = &plan.packages[&key.1];
+        for bin in pkg.bins() {
+            let crate_name = bin.name.replace('-', "_");
+            let features: Vec<&String> = act.features[key].iter().collect();
+            let feature_list: Vec<&str> = features.iter().map(|f| f.as_str()).collect();
+            let mut deps: Vec<(usize, String)> = links(plan, act, key)
+                .iter()
+                .filter(|(k, _, _)| *k == DepKind::Normal)
+                .map(|(_, to, name)| (index[to], name.clone()))
+                .collect();
+            if let Some(&own) = index.get(key) {
+                deps.push((own, units[own].crate_name.clone()));
+            }
+            deps.sort_by(|a, b| a.1.cmp(&b.1));
+            let dep_hashes: Vec<&str> = deps.iter().map(|(u, _)| units[*u].hash.as_str()).collect();
+            let hash = short_hash(
+                &[
+                    &[pkg.key.as_str(), "bin", &bin.name, s.target, s.profile.dir][..],
+                    &feature_list,
+                    &dep_hashes,
+                ]
+                .concat(),
+            );
+            let profile_dir = c.profile_dir(Ctx::Target);
+            let out_dir = profile_dir.join("deps");
+            let mut args = c.base_args(
+                pkg,
+                Ctx::Target,
+                &crate_name,
+                &bin.edition,
+                &bin.src,
+                Mode::Bin,
+                &features,
+                &hash,
+                &out_dir,
+            )?;
+            for (u, name) in &deps {
+                args.push("--extern".into());
+                args.push(format!("{name}={}", units[*u].rlib().display()));
+            }
+            if pkg.registry {
+                args.extend(["--cap-lints".into(), "allow".into()]);
+            }
+            args.extend(s.rustflags.iter().cloned());
+            let script = scripts.get(key).copied().flatten();
+            if let Some(run) = script {
+                deps.push((run, String::new()));
+            }
+            let mut env = rustc_env(&plan.root, pkg, &crate_name, true);
+            env.push(("CARGO_BIN_NAME".into(), bin.name.clone()));
+            units.push(Unit {
+                kind: Kind::Bin,
+                ctx: Ctx::Target,
+                package: pkg.name.clone(),
+                id: pkg.id.clone(),
+                crate_name,
+                hash,
+                deps,
+                script,
+                args,
+                env,
+                out_dir,
+                manifest_dir: pkg.dir.clone(),
+                links: pkg.links.clone(),
+                uplift: Some(profile_dir.join(&bin.name)),
+            });
+        }
     }
 
     // Les essais des paquets demandés, après tout le reste.
@@ -659,7 +759,10 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
             .collect();
         for key in keys {
             let pkg = &plan.packages[&key.1];
-            let lib_unit = index[&key];
+            // Seules les bibliothèques ont des essais ici.
+            let Some(&lib_unit) = index.get(&key) else {
+                continue;
+            };
             let (crate_name, script) = (units[lib_unit].crate_name.clone(), units[lib_unit].script);
             let lib = pkg
                 .lib()
@@ -719,6 +822,7 @@ pub fn graph(plan: &Plan, act: &Activation, s: &Settings<'_>) -> Result<Graph, S
                 out_dir,
                 manifest_dir: pkg.dir.clone(),
                 links: pkg.links.clone(),
+                uplift: None,
             });
         }
     }

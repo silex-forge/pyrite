@@ -1,7 +1,7 @@
 [package]
 name = "std-scripts"
 description = "Programme std pour Silex qui fait construire par sbuild un espace de travail à scripts de construction (bac à sable, -j selon la mémoire, refus quota.memory) et compare les .rlib à celles de l'hôte, construit pour x86_64-unknown-silex"
-version = "0.17.1"
+version = "0.18.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

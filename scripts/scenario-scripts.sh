@@ -19,6 +19,11 @@
 # Usage : scripts/scenario-scripts.sh [--sans-kvm]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/commun.sh
+# Sortie des étapes de préparation, gardée pour la dire en cas d'échec.
+prep=target/essai/scenario-scripts-preparation.txt
+mkdir -p target/essai
+: >"$prep"
 
 mode="avec KVM"
 if [[ "${1:-}" == "--sans-kvm" ]]; then
@@ -29,9 +34,9 @@ fi
     echo "scenario-scripts : target/chaine/rustc-hote absent (scripts/chaine.sh --rustc)" >&2
     exit 2
 }
-scripts/std.sh exemples/lanceur >/dev/null 2>&1
-scripts/std.sh exemples/scripts >/dev/null 2>&1
-scripts/toolchain-image.sh >/dev/null 2>&1
+preparer "$prep" scripts/std.sh exemples/lanceur
+preparer "$prep" scripts/std.sh exemples/scripts
+preparer "$prep" scripts/toolchain-image.sh
 # Une dizaine de lancements de `rustc` : près d'une heure sans KVM (douze
 # en prennent 58 min dans kernel-crate-on-silex).
 export PYRITE_TOOLCHAIN=1 PYRITE_MEMOIRE=4096 PYRITE_RESERVE=2900M PYRITE_QUOTA=2700M

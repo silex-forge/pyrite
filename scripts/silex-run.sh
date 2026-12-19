@@ -17,7 +17,9 @@
 # (Mio de la machine, défaut de `gres-banc` sinon), PYRITE_QUOTA (quota du
 # lanceur, 160M par défaut), PYRITE_QUOTA_ENFANT (octets du programme
 # essayé, pris sur celui du lanceur ; 128 Mio par défaut) et
-# PYRITE_RESERVE (réserve du système, 200M par défaut).
+# PYRITE_RESERVE (réserve du système, 200M par défaut). PYRITE_NOYAU :
+# un noyau Basalte à démarrer à la place de celui que `xtask esp` vient de
+# construire (le noyau lié par wild, par exemple).
 #
 # Prérequis (posés par scripts/std.sh --test) : Basalte et `ardoised`
 # construits, `pyrite-lanceur` construit pour la cible.
@@ -174,6 +176,9 @@ MANIFEST
         --out "$work/boot.img"
     cargo xtask esp --loader target/run/esp/EFI/BOOT/BOOTX64.EFI \
         --image "$work/boot.img" --out "$work/esp"
+    if [[ -n "${PYRITE_NOYAU:-}" ]]; then
+        cp "$PYRITE_NOYAU" "$work/esp/silex/kernel.elf"
+    fi
 ) >"$work/image.txt" 2>&1 || {
     cat "$work/image.txt" >&2
     exit 101

@@ -16,18 +16,24 @@
 # Usage : scripts/scenario-essais-noyau.sh [--sans-kvm]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/commun.sh
+# Sortie des étapes de préparation, gardée pour la dire en cas d'échec.
+prep=target/essai/scenario-essais-noyau-preparation.txt
+mkdir -p target/essai
+: >"$prep"
 
 mode="avec KVM"
 if [[ "${1:-}" == "--sans-kvm" ]]; then
     export PYRITE_SANS_KVM=1
     mode="sans KVM"
 fi
-scripts/ardoise.sh --build >/dev/null 2>&1
-scripts/std.sh exemples/lanceur >/dev/null 2>&1
-scripts/std.sh exemples/essais-noyau >/dev/null 2>&1
-scripts/toolchain-image.sh >/dev/null 2>&1
+preparer "$prep" scripts/ardoise.sh --build
+preparer "$prep" scripts/std.sh exemples/lanceur
+preparer "$prep" scripts/std.sh exemples/essais-noyau
+preparer "$prep" scripts/toolchain-image.sh
 # Quinze unités (bibliothèques et deux exécutables d'essais), puis les
-# essais : 14 min avec KVM, 80 min sans (délai : 30 et 120 min).
+# essais : 14 min avec KVM, 80 min sans, deux fois plus sur une machine
+# chargée (délai : 90 min et 6 h, garde contre un blocage).
 sbuild_mio=${PYRITE_SBUILD_MIO:-3400}
 export PYRITE_TOOLCHAIN=1 PYRITE_WORK=1
 # Machine : 4096 Mio jusqu'à 2400 Mio pour sbuild, 5120 au-delà.
@@ -35,9 +41,9 @@ export PYRITE_MEMOIRE=$((sbuild_mio > 2400 ? 5120 : 4096))
 export PYRITE_RESERVE=$((sbuild_mio + 600))M PYRITE_QUOTA=$((sbuild_mio + 300))M
 export PYRITE_QUOTA_ENFANT=$(((sbuild_mio + 200) << 20))
 if [[ -n "${PYRITE_SANS_KVM:-}" ]]; then
-    export PYRITE_DELAI=7200
+    export PYRITE_DELAI=21600
 else
-    export PYRITE_DELAI=1800
+    export PYRITE_DELAI=5400
 fi
 
 code=0

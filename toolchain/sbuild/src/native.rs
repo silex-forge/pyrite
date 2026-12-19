@@ -507,6 +507,92 @@ fn lib_name(m: &Manifest) -> String {
         .map_or_else(|| m.name.replace('-', "_"), str::to_owned)
 }
 
+/// Les exécutables du paquet, comme cargo les trouve : les `[[bin]]`
+/// nommés (chemin donné, sinon `src/bin/<nom>.rs` ou `src/main.rs` pour
+/// le nom du paquet), puis, sauf `autobins = false`, `src/main.rs` (nom du
+/// paquet) et chaque `src/bin/<nom>.rs` ou `src/bin/<nom>/main.rs` que
+/// les `[[bin]]` ne nomment pas. Un paquet du registre n'en a pas besoin.
+fn bin_targets(m: &Manifest, edition: &str) -> Vec<Value> {
+    if m.source.is_some() {
+        return Vec::new();
+    }
+    let declared: Vec<&toml::Table> = m
+        .table
+        .get("bin")
+        .and_then(toml::Value::as_array)
+        .map(|a| a.iter().filter_map(toml::Value::as_table).collect())
+        .unwrap_or_default();
+    let mut found: Vec<(String, PathBuf, String)> = Vec::new();
+    for b in &declared {
+        let Some(name) = b.get("name").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        let path = match b.get("path").and_then(toml::Value::as_str) {
+            Some(p) => m.dir.join(p),
+            None if name == m.name => m.dir.join("src/main.rs"),
+            None => {
+                let file = m.dir.join("src/bin").join(format!("{name}.rs"));
+                if file.exists() {
+                    file
+                } else {
+                    m.dir.join("src/bin").join(name).join("main.rs")
+                }
+            }
+        };
+        let ed = b
+            .get("edition")
+            .and_then(toml::Value::as_str)
+            .unwrap_or(edition);
+        found.push((name.to_owned(), path, ed.to_owned()));
+    }
+    let auto = package_value(&m.table, None, "autobins")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    if auto {
+        let mut candidates = Vec::new();
+        let main = m.dir.join("src/main.rs");
+        if main.exists() {
+            candidates.push((m.name.clone(), main));
+        }
+        if let Ok(entries) = std::fs::read_dir(m.dir.join("src/bin")) {
+            let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            entries.sort();
+            for p in entries {
+                if p.extension().is_some_and(|e| e == "rs") {
+                    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                        candidates.push((stem.to_owned(), p.clone()));
+                    }
+                } else if p.join("main.rs").exists()
+                    && let Some(n) = p.file_name().and_then(|s| s.to_str())
+                {
+                    candidates.push((n.to_owned(), p.join("main.rs")));
+                }
+            }
+        }
+        for (name, path) in candidates {
+            let path = normalize(&path);
+            if !found
+                .iter()
+                .any(|(n, p, _)| *n == name || normalize(p) == path)
+            {
+                found.push((name, path, edition.to_owned()));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(name, path, ed)| {
+            json!({
+                "name": name,
+                "kind": ["bin"],
+                "crate_types": ["bin"],
+                "edition": ed,
+                "src_path": normalize(&path).display().to_string(),
+            })
+        })
+        .collect()
+}
+
 fn package_json(m: &Manifest, ws: &Workspace) -> Result<Value, String> {
     let ws = if m.source.is_none() { Some(ws) } else { None };
     let s = |k: &str| package_string(&m.table, ws, k);
@@ -553,6 +639,7 @@ fn package_json(m: &Manifest, ws: &Workspace) -> Result<Value, String> {
             "src_path": normalize(&path).display().to_string(),
         }));
     }
+    targets.extend(bin_targets(m, &edition));
     let build = package_value(&m.table, ws, "build");
     let script = match build {
         Some(toml::Value::Boolean(false)) => None,

@@ -14,7 +14,12 @@ démarre et passe `boot`.
 
 **Tâches**
 
-1. `kernel-on-silex` (noyau seul, `linker.ld` par `wild`). (0.11.1)
+1. `kernel-on-silex` (noyau seul, `linker.ld` par `wild`). **Livré en
+   0.18.0** : `sbuild` construit `basalte-kernel` sous Silex, `wild` le lie
+   selon `linker.ld` (correctif PHDRS de `libwild`), le noyau démarre
+   (`scripts/scenario-noyau-entier.sh`, avec et sans KVM) ; Basalte
+   0.17.2 (d567399) pour la pile de démarrage (cadres de Cranelift, conception
+   11.11).
 2. Chargeur : cible `x86_64-unknown-uefi` remplacée par une construction
    ELF puis `silex-pe` **aussi sur l'hôte** (Q6) ; démarrage OVMF. (0.11.2)
 3. `xtask build --target-all` sur Silex → `/exchange/boot`. (0.11.3)

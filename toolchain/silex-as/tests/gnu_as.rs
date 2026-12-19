@@ -217,3 +217,8 @@ fn deterministe() {
         silex_as::assemble(&text).unwrap()
     );
 }
+
+#[test]
+fn demarrage_des_coeurs() {
+    compare("demarrage.s");
+}

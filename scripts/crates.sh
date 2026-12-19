@@ -17,6 +17,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
+source scripts/commun.sh
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 
 lines() { grep -v '^#' "$1" | grep -v '^$' || true; }
@@ -33,7 +34,7 @@ mkdir -p "$fetch/src"
     done
 } >"$fetch/Cargo.toml"
 touch "$fetch/src/lib.rs"
-cargo fetch -q --manifest-path "$fetch/Cargo.toml"
+reseau cargo fetch -q --manifest-path "$fetch/Cargo.toml"
 
 # Dépaquette `name-version` dans `parent`, somme vérifiée.
 unpack() {

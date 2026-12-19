@@ -37,6 +37,11 @@
 # Usage : scripts/scenario-rustc.sh [--sans-kvm]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/commun.sh
+# Sortie des étapes de préparation, gardée pour la dire en cas d'échec.
+prep=target/essai/scenario-rustc-preparation.txt
+mkdir -p target/essai
+: >"$prep"
 
 rustc_silex="target/chaine/rustc-silex/bin/rustc"
 [[ -x "$rustc_silex" ]] || {
@@ -102,8 +107,8 @@ error: expected one of `!` or `::`, found `dans`
 1 | Bienvenue dans Silex.
 LINES
 
-scripts/std.sh exemples/lanceur >/dev/null 2>&1
-scripts/std.sh exemples/compilation >/dev/null 2>&1
+preparer "$prep" scripts/std.sh exemples/lanceur
+preparer "$prep" scripts/std.sh exemples/compilation
 scripts/toolchain-image.sh >/dev/null
 program="target/exemples/x86_64-unknown-silex/release/std-compilation"
 # Cinq compilations (bonjour, la macro, la crate qui la dérive, celle

@@ -15,6 +15,11 @@
 # Usage : scripts/scenario-noyau.sh [--sans-kvm]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/commun.sh
+# Sortie des étapes de préparation, gardée pour la dire en cas d'échec.
+prep=target/essai/scenario-noyau-preparation.txt
+mkdir -p target/essai
+: >"$prep"
 
 mode="avec KVM"
 if [[ "${1:-}" == "--sans-kvm" ]]; then
@@ -25,18 +30,18 @@ fi
     echo "scenario-noyau : target/chaine/rustc-hote absent (scripts/chaine.sh --rustc)" >&2
     exit 2
 }
-scripts/std.sh exemples/lanceur >/dev/null 2>&1
-scripts/std.sh exemples/noyau >/dev/null 2>&1
-scripts/toolchain-image.sh >/dev/null 2>&1
+preparer "$prep" scripts/std.sh exemples/lanceur
+preparer "$prep" scripts/std.sh exemples/noyau
+preparer "$prep" scripts/toolchain-image.sh
 # Douze `rustc` : 8 min avec KVM, 40 à 58 min sans selon la charge de la
 # machine (la lecture de `rustc` en prend une bonne part) ; la seconde
 # passe et la fin demandent encore quelques minutes.
 export PYRITE_TOOLCHAIN=1 PYRITE_MEMOIRE=1536 PYRITE_RESERVE=1200M PYRITE_QUOTA=1100M
 export PYRITE_QUOTA_ENFANT=$((1000 << 20))
 if [[ -n "${PYRITE_SANS_KVM:-}" ]]; then
-    export PYRITE_DELAI=5400
+    export PYRITE_DELAI=14400
 else
-    export PYRITE_DELAI=1800
+    export PYRITE_DELAI=3600
 fi
 
 code=0

@@ -20,6 +20,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
+source scripts/commun.sh
 
 rev="$(tr -d '[:space:]' <basalte.rev)"
 [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || {
@@ -40,11 +41,11 @@ checkout() {
     local dir="$1"
     if [[ ! -d "$dir/.git" ]]; then
         mkdir -p target
-        git clone -q "$source" "$dir"
+        reseau git clone -q "$source" "$dir"
     fi
     if [[ "$(git -C "$dir" rev-parse HEAD)" != "$rev" ]]; then
         git -C "$dir" checkout -q -- .
-        git -C "$dir" fetch -q "$source"
+        reseau git -C "$dir" fetch -q "$source"
         git -C "$dir" checkout -q --detach "$rev"
     fi
 }
@@ -68,7 +69,7 @@ done
 # (crates.io, fonctionnalité `rustc-dep-of-std`), et cargo l'exige dès
 # qu'il lit ce verrou, même `--offline` (`cargo metadata` de l'essai
 # `basalte` de sbuild, porte de la CI au CARGO_HOME vide).
-cargo fetch -q --locked --manifest-path target/basalte/Cargo.toml
+reseau cargo fetch -q --locked --manifest-path target/basalte/Cargo.toml
 
 [[ "${1:-}" == "--build" ]] || exit 0
 

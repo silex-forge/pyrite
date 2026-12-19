@@ -22,6 +22,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
+source scripts/commun.sh
 
 # Source d'un dépôt frère : variable d'environnement, dépôt voisin, ou
 # dépôt public.
@@ -46,11 +47,11 @@ checkout() {
     }
     if [[ ! -d "$dir/.git" ]]; then
         mkdir -p "$(dirname "$dir")"
-        git clone -q "$source" "$dir"
+        reseau git clone -q "$source" "$dir"
     fi
     if [[ "$(git -C "$dir" rev-parse HEAD)" != "$rev" ]]; then
         git -C "$dir" checkout -q -- .
-        git -C "$dir" fetch -q "$source"
+        reseau git -C "$dir" fetch -q "$source"
         git -C "$dir" checkout -q --detach "$rev"
     fi
 }

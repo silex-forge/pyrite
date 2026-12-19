@@ -10,7 +10,15 @@ fn refuse(text: &str, expected: &str) {
 #[test]
 fn refus_explicites() {
     refuse(".att_syntax\nmovq %rax, %rbx\n", "AT&T");
-    refuse(".intel_syntax noprefix\n.code16\n", "directive `.code16`");
+    refuse(
+        ".intel_syntax noprefix\n.code16\nlea eax, [rip]\n",
+        "opérandes invalides",
+    );
+    refuse(
+        ".intel_syntax noprefix\nnop\nnop\n.org 1\n",
+        "`.org` en arrière",
+    );
+    refuse(".intel_syntax noprefix\n.org ailleurs\n", "`.org` attend");
     refuse(
         ".intel_syntax noprefix\n.cfi_startproc\n",
         "directive `.cfi_startproc`",

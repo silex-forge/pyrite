@@ -103,6 +103,13 @@ impl Package {
         })
     }
 
+    /// Les exécutables du paquet (`[[bin]]`, `src/main.rs`).
+    pub fn bins(&self) -> impl Iterator<Item = &Target> {
+        self.targets
+            .iter()
+            .filter(|t| t.kinds.iter().any(|k| k == "bin"))
+    }
+
     /// Le script de construction (`build.rs`) du paquet, s'il en a un.
     #[must_use]
     pub fn build_script(&self) -> Option<&Target> {

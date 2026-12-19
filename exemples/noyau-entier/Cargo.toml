@@ -1,0 +1,15 @@
+[package]
+name = "std-noyau-entier"
+description = "Programme std pour Silex qui fait construire le noyau Basalte entier par sbuild, lié par wild selon son linker.ld, puis le recopie au journal, construit pour x86_64-unknown-silex"
+version = "0.18.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Construit pour la cible Silex seulement (scripts/std.sh), hors de
+# l'espace de travail de l'hôte.
+[workspace]
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
