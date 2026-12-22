@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.19.1 — le noyau de Cranelift sur quatre cœurs.** Un programme Rust
+**État : 0.19.2 — Basalte 0.29.0, W^X vérifié.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -258,8 +258,12 @@ apporté le bloc de lancement, le chargeur `spawn`, le relais de faute
 accorde au lanceur d'essais un journal de 8 Kio/s (A23). Basalte 0.17.2,
 épinglé en 0.18.0, construit `Kernel` en place et donne à sa pile de
 démarrage une marge et une page de garde : le noyau construit par
-Cranelift démarre. Basalte 0.27.0, épinglé depuis 0.19.1, en fait autant
+Cranelift démarre. Basalte 0.27.0, épinglé en 0.19.1, en fait autant
 pour la pile de chaque autre cœur (A27) : ce noyau démarre sur 4 cœurs.
+Basalte 0.29.0, épinglé depuis 0.19.2, refuse toute projection à la fois
+inscriptible et exécutable (W^X, corrigé en 0.28.0) : `conformes.sh` et
+la porte de la chaîne refusent tout exécutable de Silex qui porterait un
+tel segment.
 
 | Jalon | Version | Contenu |
 |---|---|---|

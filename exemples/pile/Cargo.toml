@@ -1,7 +1,7 @@
 [package]
 name = "std-pile"
 description = "Programme std pour Silex dont un fil déborde de sa pile sur la page de garde, construit pour x86_64-unknown-silex"
-version = "0.19.1"
+version = "0.19.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

@@ -18,7 +18,7 @@
 # 6. essais unitaires de `std` et essais de std/tests par `x.py test`
 #    (scripts/chaine.sh --essais), avec KVM ;
 # 7. `rustc` sous Silex : exécutable statique sans chemin de la machine ni
-#    symbole de LLVM,
+#    symbole de LLVM ni segment inscriptible et exécutable,
 #    scénario rustc-silex (scripts/scenario-rustc.sh) avec KVM et sans KVM ;
 #    scénario kernel-crate-on-silex (scripts/scenario-noyau.sh), de même ;
 #    scénario sbuild-build (scripts/scenario-scripts.sh), de même ;
@@ -79,6 +79,12 @@ LC_ALL=C readelf -h "$rustc_silex" | grep -q 'Type:.*DYN' || {
 }
 if LC_ALL=C readelf -lW "$rustc_silex" | grep -q INTERP || LC_ALL=C readelf -dW "$rustc_silex" | grep -q NEEDED; then
     echo "rustc pour Silex : lié dynamiquement" >&2
+    exit 1
+fi
+# W^X : aucun segment inscriptible et exécutable (le chargeur de Basalte
+# le refuse depuis 0.28.0).
+if LC_ALL=C readelf -lW "$rustc_silex" | awk '$1 == "LOAD" && $(NF - 1) ~ /W/ && $(NF - 1) ~ /E/' | grep -q .; then
+    echo "rustc pour Silex : segment inscriptible et exécutable" >&2
     exit 1
 fi
 # Aucun symbole de LLVM (fonctions C `LLVM…`, C++ `llvm::`) : Cranelift seul.

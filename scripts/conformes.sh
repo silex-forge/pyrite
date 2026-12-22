@@ -3,7 +3,9 @@
 # (scripts/std.sh), par la voie légère ou par la chaîne de Pyrite :
 # indépendants de la position, sans interpréteur, avec un segment PT_TLS,
 # en-têtes de programme dans le premier segment à l'adresse 0, aucun
-# symbole indéfini, aucun chemin de la machine de construction.
+# segment à la fois inscriptible et exécutable (W^X : depuis Basalte
+# 0.28.0, le chargeur refuse de le projeter), aucun symbole indéfini,
+# aucun chemin de la machine de construction.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 for elf in target/exemples/x86_64-unknown-silex/release/{std-{hello,panique,fs,fils,pile,unwind,process,enfant,compilation,noyau,scripts,essais-noyau,noyau-entier},pyrite-lanceur,silex-as,sbuild}; do
@@ -28,6 +30,11 @@ for elf in target/exemples/x86_64-unknown-silex/release/{std-{hello,panique,fs,f
         echo "$elf : premier segment pas à l'adresse 0" >&2
         exit 1
     }
+    # W^X : drapeaux `RWE` d'un `LOAD` (readelf les écrit d'un seul mot).
+    if awk '$1 == "LOAD" && $(NF - 1) ~ /W/ && $(NF - 1) ~ /E/' <<<"$segments" | grep -q .; then
+        echo "$elf : segment inscriptible et exécutable" >&2
+        exit 1
+    fi
     if [[ -n "$undefined" ]]; then
         echo "$elf : symboles indéfinis :" >&2
         echo "$undefined" >&2

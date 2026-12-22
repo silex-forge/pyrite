@@ -1,7 +1,7 @@
 [package]
 name = "sbuild"
 description = "Le pilote de construction de Silex : lit l'espace de travail Cargo et son plan résolu, lance rustc comme cargo, reconstruit selon le contenu"
-version = "0.19.1"
+version = "0.19.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

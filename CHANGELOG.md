@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.2 — 2026-12-22 · « Basalte 0.29.0, W^X vérifié »
+
+- **Basalte 0.29.0** (`a204be8`, publiée) épinglé, à la place de 0.27.0. Il porte le correctif critique de 0.28.0 : W^X était contournable, une projection à la fois inscriptible et exécutable est désormais refusée (`InvalidArgument`) par `memory_map` et `memory_protect`.
+- Vérifié pour Pyrite : aucun code de Pyrite ne projette de mémoire exécutable (la std projette en lecture seule l'image de démarrage, en lecture et écriture les piles des fils et les tubes) ; les programmes sont chargés par le `Loader` de Basalte, qui projette chaque segment avec les droits de l'ELF : un exécutable à segment `RWE` ne se chargerait plus. Aucun des 2 849 ELF construits sous `target` n'en porte, hors trois fichiers d'essai de LLVM.
+- **W^X contrôlé** : `conformes.sh` refuse un exécutable de la cible dont un segment `LOAD` est inscriptible et exécutable ; la porte de la chaîne en fait autant pour le `rustc` de Silex. Le détecteur est essayé sur un ELF `RWE` et sur un ELF propre.
+- Les scénarios qui rendent du code exécutable sous Silex passent sous Basalte 0.29.0 : lancement de programmes (`std-process`, `std-process-relais`), `rustc-silex` (macros procédurales lancées en processus, `asm!`), `sbuild-build` (scripts de construction liés par `wild` puis lancés), `kernel-on-silex`.
+- Version 0.19.2 dans tous les manifestes et verrous ; README et CHANGELOG à jour.
+- Portes : porte ordinaire verte (W^X compris) ; porte de la chaîne verte en une passe (6 h 56, chaîne reconstruite pour le nouveau Basalte) : `std-process` et `std-process-relais`, `rustc-silex`, `sbuild-build` avec et sans KVM, `kernel-on-silex` avec KVM sur 1 et 4 cœurs et sans KVM sur 1. La CI ne lance que la porte ordinaire, sans KVM ; les scénarios de la chaîne restent locaux.
+
 ## 0.19.1 — 2026-12-22 · « Le noyau de Cranelift sur quatre cœurs »
 
 - **Basalte 0.27.0** (`6a7ecff`, publiée) épinglé, à la place de 0.17.2 : il porte les piles des cœurs de Basalte 0.25.0 (`de64b0c`), avec marge et page de garde (256 Kio par cœur, A27). Le noyau de Cranelift ne fait plus de double faute dans la sonde de pile de `refill_groups` (cadre de 4 104 octets, sur une pile de 16 Kio en 0.19.0) : il démarre sur 4 cœurs, « smp: 4 cpus online », environ 36 Kio employés sur chaque autre cœur.

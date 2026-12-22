@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "pyrite-toolchaind"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "ardoise-boucle",
  "ardoise-core",

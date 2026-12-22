@@ -1,7 +1,7 @@
 [package]
 name = "pyrite-controle"
 description = "Contrôles des binaires construits par Cranelift : check-codegen (état étendu et accès sous la pile dans le noyau) et repro-diff (deux ELF comparés section par section, symbole par symbole)"
-version = "0.19.1"
+version = "0.19.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
