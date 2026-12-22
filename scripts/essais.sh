@@ -67,6 +67,16 @@ while read -r skipped; do
 done < <(awk -v crate="$name" '$1 == crate && $2 == "saute" { print $3 }' essais/exclusions.txt)
 harness=()
 ((${#skips[@]} == 0)) || harness=(-- --exact "${skips[@]}")
+# Sous Silex, les essais de `stdtests` passent un à un : la std de Silex
+# tient 64 fils vivants, et plusieurs essais qui en lancent chacun une
+# vingtaine épuisaient les places ensemble sur plusieurs cœurs (ResourceBusy,
+# au hasard de l'ordre). Seuls, ils restent sous la borne (ceux qui la
+# dépassent sont sautés, voir essais/exclusions.txt).
+target_harness=("${harness[@]}")
+if [[ "$name" == stdtests ]]; then
+    ((${#target_harness[@]} > 0)) || target_harness=(--)
+    target_harness+=(--test-threads=1)
+fi
 
 env "${host_env[@]}" CARGO_TARGET_DIR="$root/target/essais-hote" \
     cargo test --release "${selection[@]}" --manifest-path "$crate/Cargo.toml" "${harness[@]}" >"$work/hote.txt" 2>&1 || {
@@ -79,7 +89,7 @@ env "${host_env[@]}" CARGO_TARGET_DIR="$root/target/essais-hote" \
 # instables ; la voie légère pose RUSTC_BOOTSTRAP d'elle-même.
 target_env=()
 [[ "${PYRITE_CHAINE:-0}" == 1 ]] && target_env=("${host_env[@]}")
-env "${target_env[@]}" scripts/std.sh "$crate" --test "${selection[@]}" "${harness[@]}" >"$work/silex.txt" 2>&1 || {
+env "${target_env[@]}" scripts/std.sh "$crate" --test "${selection[@]}" "${target_harness[@]}" >"$work/silex.txt" 2>&1 || {
     grep -avE '^\s+(Compiling|Updating|Downloaded|Downloading|Finished)' "$work/silex.txt" | tail -40 >&2
     echo "essais $name : échec sous Silex ($mode)" >&2
     exit 1

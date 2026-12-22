@@ -26,3 +26,15 @@ initiale, disque de données) construite sur l'hôte (Cranelift, `wild`,
 3. `repro`, `repro-smp`. (0.12.3)
 4. `llvm-vs-clif` ; décision mécanique d'É5 (7.4) consignée. (0.12.4)
 5. Manuel, README (système minimal viable), version 0.13.0.
+
+**État (0.19.0)** : ramené au noyau, le reste attend les tâches 2 à 4 de
+5.6 (chargeur, `xtask` sous Silex). Livrés (conception 11.12) :
+`repro-diff` (`toolchain/controle`, essais sur paires fabriquées) ;
+`check-codegen`, dû depuis 5.1 ; `repro` : le noyau construit sous Silex
+identique à l'octet à celui de l'hôte par la même chaîne, dans
+`kernel-on-silex` ; `repro-smp` : identique sous Silex à 4 cœurs
+(`sbuild -j 2`) et sur l'hôte en `-j 6` — mais ce noyau ne démarre pas
+encore sur 4 cœurs (piles des autres cœurs de Basalte, R9) ;
+`llvm-vs-clif` (`scripts/llvm-contre-clif.sh`) et décision mécanique de
+7.4 : les versions livrées restent construites par LLVM. Restent : le
+chargeur PE, l'arborescence et l'image de données entières, `-smp 8`.

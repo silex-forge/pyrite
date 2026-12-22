@@ -51,6 +51,13 @@ comparent sa sortie à celle de GNU as, lancé sur l'hôte, sans copie de
 son code. Le corpus `toolchain/silex-as/corpus` est tiré de l'assembleur
 de Basalte (MIT OR Apache-2.0, les auteurs de Silex).
 
+Les contrôles des binaires (`toolchain/controle` : `check-codegen`,
+`repro-diff`, `cadres`) sont écrits ici ; ils décodent les instructions
+par `iced-x86` (1.22, MIT), lisent l'ELF par `object` (0.37, MIT OR
+Apache-2.0) et démêlent les noms par `rustc-demangle` (MIT OR
+Apache-2.0), pris sur crates.io à la version de
+`toolchain/controle/Cargo.lock`, non copiés dans ce dépôt.
+
 Le pilote de construction (`toolchain/sbuild`) est écrit ici ; il lit
 le JSON par `serde_json` et le TOML par `toml` (MIT OR Apache-2.0), et
 calcule ses empreintes par `onyx-crypto` (dépôt Onyx, MIT OR

@@ -1,0 +1,31 @@
+[package]
+name = "pyrite-controle"
+description = "Contrôles des binaires construits par Cranelift : check-codegen (état étendu et accès sous la pile dans le noyau) et repro-diff (deux ELF comparés section par section, symbole par symbole)"
+version = "0.19.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "check-codegen"
+path = "src/bin/check-codegen.rs"
+
+[[bin]]
+name = "cadres"
+path = "src/bin/cadres.rs"
+
+[[bin]]
+name = "repro-diff"
+path = "src/bin/repro-diff.rs"
+
+[dependencies]
+iced-x86 = { version = "1", default-features = false, features = ["std", "decoder", "instr_info", "gas"] }
+object = { version = "0.37", default-features = false, features = ["std", "read_core", "elf"] }
+rustc-demangle = "0.1"
+
+[dev-dependencies]
+object = { version = "0.37", default-features = false, features = ["std", "read_core", "elf", "write_core"] }
+
+# Hors de l'espace de travail de Pyrite : outil de l'hôte, essayé par
+# scripts/porte.sh.
+[workspace]

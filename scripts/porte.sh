@@ -28,7 +28,10 @@
 #    (scripts/essais-tous.sh), mêmes issues essai par essai hors écarts
 #    écrits (essais/exclusions.txt) ; un essai qui échoue exprès
 #    (`--ignored`) rend 101 et `FAILED` ;
-# 9. dossiers de construction sous 10 Gio, hors de la chaîne de Pyrite
+# 9. outils de toolchain/ (wild, silex-as, sbuild, controle) : format,
+#    clippy, essais ; `check-codegen` sur le noyau de Basalte construit
+#    par LLVM (ni écriture de l'état étendu ni accès sous `rsp`) ;
+# 10. dossiers de construction sous 10 Gio, hors de la chaîne de Pyrite
 #    (target/chaine, scripts/chaine.sh, qui a sa porte :
 #    scripts/porte-chaine.sh).
 #
@@ -107,6 +110,15 @@ CARGO_TARGET_DIR="$root/target/sbuild-hote" CARGO_PROFILE_DEV_DEBUG=0 \
 SBUILD_BASALTE="$root/target/basalte" CARGO_TARGET_DIR="$root/target/sbuild-hote" CARGO_PROFILE_DEV_DEBUG=0 \
     cargo test --manifest-path toolchain/sbuild/Cargo.toml --locked -q
 
+step "contrôles (toolchain/controle, hôte : format, clippy, essais)"
+cargo fmt --manifest-path toolchain/controle/Cargo.toml --check
+CARGO_TARGET_DIR="$root/target/controle-hote" CARGO_PROFILE_DEV_DEBUG=0 \
+    cargo clippy --manifest-path toolchain/controle/Cargo.toml --locked --all-targets -- -D warnings
+CARGO_TARGET_DIR="$root/target/controle-hote" CARGO_PROFILE_DEV_DEBUG=0 \
+    cargo test --manifest-path toolchain/controle/Cargo.toml --locked -q
+CARGO_TARGET_DIR="$root/target/controle-hote" CARGO_PROFILE_DEV_DEBUG=0 \
+    cargo build --manifest-path toolchain/controle/Cargo.toml --locked -q
+
 step "cible"
 scripts/cible.sh
 
@@ -139,6 +151,12 @@ grep -q '^test tests::fails_on_purpose ... FAILED' target/essais/echec.txt || {
     exit 1
 }
 echo "échec voulu : rapporté, cargo test en échec"
+
+step "check-codegen sur le noyau de Basalte construit par LLVM"
+# Le noyau de `xtask`, que les scénarios viennent de construire : ni
+# écriture de l'état étendu ni accès sous `rsp`, hors de l'`asm!` permis.
+target/controle-hote/debug/check-codegen --permis toolchain/controle/permis-basalte.txt \
+    target/basalte/target/x86_64-unknown-none/release/basalte-kernel
 
 step "taille des dossiers de construction"
 # Sans la chaîne de Pyrite (target/chaine, scripts/chaine.sh), à part.

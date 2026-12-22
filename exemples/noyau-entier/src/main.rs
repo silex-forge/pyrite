@@ -36,12 +36,19 @@ fn step<T>(what: &str, result: std::io::Result<T>) -> Result<T, String> {
     result.map_err(|e| format!("{what}: {e} ({:?})", e.kind()))
 }
 
-fn sbuild(memory: u64, job: u64, link: u64) -> Result<(bool, String), String> {
+fn sbuild(memory: u64, job: u64, link: u64, jobs: u64) -> Result<(bool, String), String> {
     let out = step(
         "sbuild",
         Command::new("/toolchain/bin/sbuild")
             .current_dir(SRC)
-            .args(["build", "--release", "-p", "basalte-kernel", "-j", "1"])
+            .args([
+                "build",
+                "--release",
+                "-p",
+                "basalte-kernel",
+                "-j",
+                &jobs.to_string(),
+            ])
             .args(["--target", TARGET, "--rustc", "/toolchain/bin/rustc"])
             .args(["--target-dir", TARGET_DIR])
             .args(["--link-memory", &link.to_string()])
@@ -130,9 +137,11 @@ fn run() -> Result<(), String> {
     };
     let (memory, job) = (quota(1, SBUILD_QUOTA), quota(2, JOB_QUOTA));
     let link = quota(3, job / 4);
+    // Unités à la fois (`repro-smp` : le même noyau quel que soit l'ordre).
+    let jobs = quota(4, 1);
 
     let start = Instant::now();
-    let (ok, said) = sbuild(memory, job, link)?;
+    let (ok, said) = sbuild(memory, job, link, jobs)?;
     let built = said
         .lines()
         .filter(|l| l.trim_start().starts_with("Compiling "))

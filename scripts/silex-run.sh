@@ -19,7 +19,9 @@
 # essayé, pris sur celui du lanceur ; 128 Mio par défaut) et
 # PYRITE_RESERVE (réserve du système, 200M par défaut). PYRITE_NOYAU :
 # un noyau Basalte à démarrer à la place de celui que `xtask esp` vient de
-# construire (le noyau lié par wild, par exemple).
+# construire (le noyau lié par wild, par exemple). PYRITE_GARDER=1 : le
+# dossier de travail (journal série `serie.log`) est gardé aussi en cas de
+# réussite.
 #
 # Prérequis (posés par scripts/std.sh --test) : Basalte et `ardoised`
 # construits, `pyrite-lanceur` construit pour la cible.
@@ -198,5 +200,5 @@ args+=(--processeur-emule "max,la57=off,vendor=GenuineIntel")
 # changent à chaque construction.
 code=0
 "$root/target/debug/pyrite-banc" "${args[@]}" || code=$?
-((code != 0)) || rm -rf "$work"
+((code != 0)) || [[ -n "${PYRITE_GARDER:-}" ]] || rm -rf "$work"
 exit "$code"

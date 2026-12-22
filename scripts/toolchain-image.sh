@@ -80,6 +80,12 @@ compgen -G "$none_dest/libcore-*.rlib" >/dev/null || {
     echo "toolchain-image : pas de libcore pour $none" >&2
     exit 2
 }
+# L'assembleur de l'hôte dans la racine du `rustc` de l'hôte : Cranelift
+# y assemble `global_asm!` par `silex-as`, comme sous Silex (correctif
+# 0004), et non par un `rustc` avec LLVM.
+CARGO_TARGET_DIR="$root/target/silex-as-hote" \
+    cargo build -q --manifest-path toolchain/silex-as/Cargo.toml --locked --release
+cp target/silex-as-hote/release/silex-as target/chaine/rustc-hote/bin/silex-as
 
 # `kernel-crate-on-silex` : l'espace de travail de Basalte (manifestes,
 # bibliothèques de lib/), son plan, et les `.rlib` de `basalte-frame-alloc`,

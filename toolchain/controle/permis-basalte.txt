@@ -1,0 +1,7 @@
+# Fonctions du noyau Basalte dont l'asm! écrit à la main touche l'état
+# étendu (check-codegen --permis) : nom démêlé, sans empreinte, puis la
+# raison. Rien d'autre que de l'asm! écrit à la main ne doit y figurer.
+
+# `fninit` et `ldmxcsr` posent l'état initial que `xsave64` enregistre
+# comme gabarit des fils, au démarrage, avant tout fil.
+basalte_kernel::features::init

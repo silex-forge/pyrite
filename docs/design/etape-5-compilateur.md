@@ -944,6 +944,74 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
   1 417 660 octets recopié en 481 à 511 s ; le même noyau avec et sans
   KVM, qui démarre dans les deux cas (Basalte 0.17.2).
 
+### 11.12 Le noyau reproductible ; `check-codegen` ; LLVM contre Cranelift (0.19.0)
+
+Jalon 5.7 ramené au noyau : le chargeur PE et l'arborescence entière
+attendent les tâches 2 à 4 de 5.6 (`xtask` sous Silex).
+
+- **`check-codegen`** (`toolchain/controle`, outil de l'hôte en Rust,
+  `iced-x86`) : le contrôle permanent décidé en 7.4, écrit enfin. Refusé
+  dans les sections exécutables d'un noyau : toute **écriture** d'un
+  registre MMX, SSE, AVX (masques et tuiles compris), x87, ou de
+  `MXCSR` ; tout accès mémoire par `rsp` seul avec un déplacement
+  négatif. Permis : la **lecture** de ces registres (l'autotest de
+  Basalte lit `xmm0` pour prouver que l'état d'un fil n'a pas fui ; une
+  lecture ne change pas l'état d'un fil), la sauvegarde et la
+  restauration de l'état entier (`fxsave`, `xsave`, `xrstor`…), les
+  accès indexés par `rsp` (adresse au-dessus de `rsp`), et les fonctions
+  de `toolchain/controle/permis-basalte.txt` (l'`asm!` écrit à la main :
+  `features::init`, qui pose par `fninit` et `ldmxcsr` le gabarit d'état
+  des fils). Décodage linéaire repris au début de chaque fonction ; les
+  tables de sauts que Cranelift met dans le texte, juste après le
+  `jmp r` qui s'en sert (`lea r, [rip + d]` qui vise la table), sont
+  sautées : `N + 1` entrées quand l'index est borné par
+  `mov r, N ; cmp ; cmovb`, sinon jusqu'au plus proche code visé.
+  Résultat : 0 refusée sur le noyau de LLVM et sur celui de Cranelift
+  (construit sous Silex) ; témoin, un exécutable de l'hôte : 1 890
+  refusées. Lancé par la porte ordinaire (noyau de LLVM) et par
+  `kernel-on-silex` (noyau de Cranelift).
+- **`repro`** : le noyau construit sous Silex est identique à l'octet au
+  même noyau construit sur l'hôte par la même chaîne (`rustc-hote`,
+  `sbuild`, `wild`, `silex-as`), chemins de l'hôte renommés en ceux de
+  Silex (`--remap-path-prefix`). Deux écarts levés : `rustc-hote`
+  confiait `global_asm!` à un `rustc` avec LLVM (« nightly » exigé) — le
+  correctif 0004 prend `silex-as` dès que la racine de la chaîne le porte
+  (`toolchain-image.sh` le copie dans `rustc-hote/bin`) ; et
+  `RUSTC_BOOTSTRAP=1` fait de `rustc` un « nightly », qui nomme les
+  symboles en v0 (hachages et ordre des chaînes fusionnées changés) —
+  retiré, `rustc-hote` prend Cranelift sans option instable.
+  `repro-diff` (même outil) dit, sinon, chaque différence : en-tête,
+  segments, sections (taille, adresse, premier octet différent et son
+  symbole), symboles, relocations.
+- **`repro-smp`** : sous Silex à 4 cœurs, `sbuild -j 2` (réduit à une
+  unité par la mémoire, et dit), le noyau est le même ; sur l'hôte,
+  `-j 6` aussi. Le **démarrage** de ce noyau sur 4 cœurs échoue : double
+  faute dans la sonde de pile de `refill_groups` (cadre de 4 104 octets),
+  sur le chemin du minuteur (`thread_tick`) ; les piles des autres cœurs
+  de Basalte ont quatre pages (16 Kio). Le noyau de LLVM démarre sur 4
+  cœurs. Les démarrages du scénario se font sur un cœur ; demandé à
+  Basalte (piles des autres cœurs avec marge et garde, comme celle du
+  cœur 0), et R9.
+- **`llvm-vs-clif`** (`scripts/llvm-contre-clif.sh`, 7.4) : noyau de
+  Basalte 0.17.2.
+
+| Mesure | LLVM | Cranelift | Écart |
+|---|---|---|---|
+| texte (octets) | 344 064 | 802 816 | +133 % |
+| données constantes (octets) | 47 008 | 96 344 | +105 % |
+| données (octets) | 141 800 | 146 384 | +3 % |
+| cadres de pile, total (octets) | 104 368 | 421 096 | +303 % |
+| plus grand cadre (octets) | 8 176 | 16 744 | +105 % |
+| cadre de `objects::init` (octets) | 1 960 | 8 808 | +349 % |
+| démarrage jusqu'à `init`, KVM (ms, médiane de 5) | 60 | 61 | +2 % |
+| instructions refusées (`check-codegen`) | 0 | 0 | |
+
+  **Décision mécanique (7.4)** : Cranelift dépasse de loin les 10 % (tailles
+  et cadres) ; les versions livrées restent construites par LLVM. Le temps
+  de démarrage, lui, est le même. Les cadres (`cadres`, même outil :
+  descente nette de `rsp` au prologue, sondes de pile comprises, `push`
+  comptés) sont la mesure de départ de R9.
+
 ## 12. Laissé aux plans
 
 - Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.
@@ -962,9 +1030,9 @@ rustc_codegen_cranelift --host x86_64-unknown-silex`, puis une
 | R4 | Mémoire : les grosses crates dépassent 6 Gio | `codegen-units` et `-j` réduits par `sbuild` (6) ; machine à 16 Gio pour la preuve 5.6 seulement |
 | R5 | Non-reproductibilité (ordre de parallélisme, chemins) | options fixées en 7.3 ; `repro-diff` |
 | R6 | Construction trop lente pour développer le bureau sur Silex | mesures consignées ; la compilation croisée depuis l'hôte reste possible à tout moment, mêmes sources |
-| R7 | cg_clif émet du SSE dans le noyau | `check-codegen` dès 5.1 ; correctif de cg_clif ou preuve 5.6 limitée à l'espace utilisateur, sur décision du propriétaire (7.4) |
+| R7 | cg_clif émet du SSE dans le noyau | `check-codegen` (0.19.0, 11.12) : aucune écriture de l'état étendu ni accès sous `rsp` dans le noyau de Cranelift ; lancé par la porte et par `kernel-on-silex` |
 | R8 | Le correctif de `rustc` (statique) grossit au point que chaque montée de version coûte des jours | une seule montée de version, au début de 4.1, puis gel jusqu'à la fin de 5.7 (Q11) ; série mesurée à chaque jalon |
-| R9 | Les cadres de pile de Cranelift sont deux à quatre fois ceux de LLVM (noyau : `Kernel::new` 32 Kio contre 8,6) | pile de démarrage du noyau avec marge et page de garde (Basalte) ; plus tard, réduction des cadres dans cg_clif (partage des emplacements, copies évitées), à la feuille de route |
+| R9 | Les cadres de pile de Cranelift sont deux à quatre fois ceux de LLVM (noyau : total 421 096 octets contre 104 368, `objects::init` 8 808 contre 1 960) | pile de démarrage avec marge et garde (Basalte 0.17.2) ; piles des autres cœurs (16 Kio) encore trop petites : démarrage à 4 cœurs en échec (11.12) ; réduction des cadres dans cg_clif (partage des emplacements, copies évitées), mesurée par `cadres` |
 
 ## 14. Points à vérifier
 

@@ -23,9 +23,10 @@
 # La machine a 5 Gio ; `sbuild` 3400 Mio, chaque `rustc` 2400 Mio (une
 # unité à la fois), `wild` 600 Mio.
 #
-# Usage : scripts/scenario-noyau-entier.sh [--sans-kvm]
+# Usage : scripts/scenario-noyau-entier.sh [--sans-kvm] [--smp <n>]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+root="$PWD"
 source scripts/commun.sh
 # Sortie des étapes de préparation, gardée pour la dire en cas d'échec.
 prep=target/essai/scenario-noyau-entier-preparation.txt
@@ -33,15 +34,37 @@ mkdir -p target/essai
 : >"$prep"
 
 mode="avec KVM"
-if [[ "${1:-}" == "--sans-kvm" ]]; then
-    export PYRITE_SANS_KVM=1
-    mode="sans KVM"
-fi
+jobs=1
+while (($#)); do
+    case "$1" in
+    --sans-kvm)
+        export PYRITE_SANS_KVM=1
+        mode="sans KVM"
+        ;;
+    --smp)
+        # `repro-smp` : n cœurs et deux unités à la fois (sbuild les réduit
+        # si la mémoire ne les porte pas, et le dit).
+        export PYRITE_SMP="$2"
+        jobs=2
+        shift
+        ;;
+    *)
+        echo "usage : scripts/scenario-noyau-entier.sh [--sans-kvm] [--smp <n>]" >&2
+        exit 2
+        ;;
+    esac
+    shift
+done
+mode="$mode, ${PYRITE_SMP:-1} cœur(s)"
 preparer "$prep" scripts/ardoise.sh --build
 preparer "$prep" scripts/std.sh exemples/lanceur
 preparer "$prep" scripts/std.sh exemples/enfant
 preparer "$prep" scripts/std.sh exemples/noyau-entier
 preparer "$prep" scripts/toolchain-image.sh
+preparer "$prep" env CARGO_TARGET_DIR=target/controle-hote \
+    cargo build -q --locked --manifest-path toolchain/controle/Cargo.toml
+preparer "$prep" env CARGO_TARGET_DIR=target/wild-hote \
+    cargo build -q --locked --release --manifest-path toolchain/wild/Cargo.toml
 
 work=target/essai/noyau-entier
 rm -rf "$work"
@@ -65,7 +88,7 @@ code=0
         export PYRITE_DELAI=7200
     fi
     scripts/silex-run.sh target/exemples/x86_64-unknown-silex/release/std-noyau-entier \
-        $((sbuild_mio << 20)) $((job_mio << 20)) $((600 << 20))
+        $((sbuild_mio << 20)) $((job_mio << 20)) $((600 << 20)) "$jobs"
 ) >"$work/sortie.txt" 2>&1 || code=$?
 out="$work/sortie.txt"
 grep -E '^(sbuild: Jobs|sbuild build:|kernel: (entry|load|[0-9]+ bytes|end)|measure:)' "$out" || true
@@ -120,9 +143,37 @@ print(f"kernel-on-silex : entrée {entry:#x}, segments " +
       ", ".join(f"{v:#x} {f:#x}/{m:#x}" for v, f, m, _ in loads))
 PY
 
+# Le code du noyau construit par Cranelift sous Silex : ni écriture de
+# l'état étendu d'un fil ni accès sous `rsp` (conception 7.4).
+target/controle-hote/debug/check-codegen --permis toolchain/controle/permis-basalte.txt "$elf" ||
+    fail "check-codegen refuse le noyau"
+
+# `repro` (jalon 5.7) : le même noyau construit sur l'hôte par la même
+# chaîne (le `rustc` de l'hôte avec Cranelift, `sbuild`, `wild`, et
+# `silex-as` pour `global_asm!`), chemins renommés en ceux de Silex, est
+# identique à l'octet ; sinon `repro-diff` dit où. Sans `RUSTC_BOOTSTRAP` :
+# le `rustc` de l'hôte prend Cranelift sans option instable, et en
+# « nightly » il nommerait les symboles autrement (v0).
+hote="$PWD/$work/hote"
+mkdir -p "$hote/src"
+tar -C target/basalte --exclude=./target --exclude=./.git --exclude=./docs -cf - . |
+    tar -C "$hote/src" -xf -
+(
+    cd "$hote/src"
+    RUSTFLAGS="-C relocation-model=static --remap-path-prefix=$hote/src=/toolchain/essais/basalte-complet --remap-path-prefix=$hote/target=/work/noyau-entier" \
+        CARGO_TARGET_X86_64_UNKNOWN_NONE_LINKER="$root/target/wild-hote/release/wild" \
+        "$root/target/sbuild-hote/release/sbuild" build --release -p basalte-kernel -j 1 \
+        --target x86_64-unknown-none --rustc "$root/target/chaine/rustc-hote/bin/rustc" \
+        --target-dir "$hote/target"
+) >"$work/hote.txt" 2>&1 || { tail -40 "$work/hote.txt" >&2; fail "construction du noyau sur l'hôte"; }
+target/controle-hote/debug/repro-diff "$hote/target/x86_64-unknown-none/release/basalte-kernel" "$elf" ||
+    fail "le noyau construit sous Silex diffère de celui de l'hôte"
+
 # Le noyau construit sous Silex démarre et passe les contrôles d'`init`.
 boot="$work/demarrage.txt"
-PYRITE_NOYAU="$PWD/$elf" scripts/silex-run.sh \
+# Sur un cœur : les piles des autres cœurs de Basalte (quatre pages)
+# sont trop petites pour les cadres de Cranelift (risque R9).
+PYRITE_SMP=1 PYRITE_NOYAU="$PWD/$elf" scripts/silex-run.sh \
     target/exemples/x86_64-unknown-silex/release/std-enfant quick >"$boot" 2>&1 ||
     { cat "$boot" >&2; fail "le noyau construit sous Silex n'a pas démarré"; }
 grep -qx "quick" "$boot" || { cat "$boot" >&2; fail "std-enfant quick absent"; }

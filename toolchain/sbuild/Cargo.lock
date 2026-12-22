@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "sbuild"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "onyx-crypto",
  "serde_json",
