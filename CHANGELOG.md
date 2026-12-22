@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.1 — 2026-12-22 · « Le noyau de Cranelift sur quatre cœurs »
+
+- **Basalte 0.27.0** (`6a7ecff`, publiée) épinglé, à la place de 0.17.2 : il porte les piles des cœurs de Basalte 0.25.0 (`de64b0c`), avec marge et page de garde (256 Kio par cœur, A27). Le noyau de Cranelift ne fait plus de double faute dans la sonde de pile de `refill_groups` (cadre de 4 104 octets, sur une pile de 16 Kio en 0.19.0) : il démarre sur 4 cœurs, « smp: 4 cpus online », environ 36 Kio employés sur chaque autre cœur.
+- **`kernel-on-silex --smp <n>`** démarre le noyau construit sur les n cœurs de la construction, au lieu d'un cœur forcé ; la porte de la chaîne lance `--smp 4` avec KVM (construction, `repro`, `check-codegen` et démarrage sur 4 cœurs).
+- Mesures sur le noyau de Basalte 0.27.0 construit par Cranelift sur l'hôte : `check-codegen` 189 250 instructions, 0 refusée ; `cadres` 476 296 octets en 2 319 fonctions.
+- Version 0.19.1 dans tous les manifestes et verrous ; README (état, Basalte épinglé, tableau des scénarios, R9), conception 11.12 et R9, plan 5.7, exigences amont (A27) à jour.
+- Taille des dossiers de construction : la porte ordinaire locale dépassait 10 Gio à cause de 3,4 Gio de caches incrémentaux accumulés au fil des sessions ; caches retirés, le contrôle reste entier (caches compris). La CI part d'un `target` vide et y mesure 4,3 à 4,4 Gio.
+- Portes : porte ordinaire verte ; porte de la chaîne verte en une passe (7 h 17, chaîne reconstruite pour le nouveau Basalte), `kernel-on-silex` avec KVM sur 1 et 4 cœurs et sans KVM sur 1, noyau identique à celui de l'hôte et 0 instruction refusée à chaque fois. La CI ne lance que la porte ordinaire, sans KVM ; les scénarios de la chaîne restent locaux.
+
 ## 0.19.0 — 2026-12-19 · « Le noyau reproductible, et contrôlé »
 
 - **`check-codegen`** (`toolchain/controle`, outil de l'hôte, le contrôle permanent décidé en 7.4 et jamais écrit) : refuse dans le code d'un noyau toute écriture de l'état étendu d'un fil (registres MMX, SSE, AVX, x87, `MXCSR`) et tout accès sous `rsp` (la cible n'a pas de zone rouge) ; permet la lecture de ces registres (autotest de Basalte), la sauvegarde et la restauration de l'état (`xsave`…), et l'`asm!` écrit à la main nommé dans `permis-basalte.txt` (`features::init`). Saute les tables de sauts que Cranelift met dans le texte. Noyau de LLVM et noyau de Cranelift construit sous Silex : 0 refusée ; témoin, un exécutable de l'hôte : 1 890. Lancé par la porte ordinaire (noyau de LLVM) et par `kernel-on-silex`.

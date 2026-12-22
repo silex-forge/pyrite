@@ -43,7 +43,8 @@ while (($#)); do
         ;;
     --smp)
         # `repro-smp` : n cœurs et deux unités à la fois (sbuild les réduit
-        # si la mémoire ne les porte pas, et le dit).
+        # si la mémoire ne les porte pas, et le dit) ; le noyau construit
+        # démarre ensuite sur ces n cœurs.
         export PYRITE_SMP="$2"
         jobs=2
         shift
@@ -171,9 +172,10 @@ target/controle-hote/debug/repro-diff "$hote/target/x86_64-unknown-none/release/
 
 # Le noyau construit sous Silex démarre et passe les contrôles d'`init`.
 boot="$work/demarrage.txt"
-# Sur un cœur : les piles des autres cœurs de Basalte (quatre pages)
-# sont trop petites pour les cadres de Cranelift (risque R9).
-PYRITE_SMP=1 PYRITE_NOYAU="$PWD/$elf" scripts/silex-run.sh \
+# Sur autant de cœurs que la construction (`--smp`) : depuis Basalte
+# 0.25.0, la pile de chaque cœur a une marge et une page de garde, assez
+# pour les cadres de Cranelift (risque R9).
+PYRITE_NOYAU="$PWD/$elf" scripts/silex-run.sh \
     target/exemples/x86_64-unknown-silex/release/std-enfant quick >"$boot" 2>&1 ||
     { cat "$boot" >&2; fail "le noyau construit sous Silex n'a pas démarré"; }
 grep -qx "quick" "$boot" || { cat "$boot" >&2; fail "std-enfant quick absent"; }

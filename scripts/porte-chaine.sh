@@ -24,7 +24,8 @@
 #    scénario sbuild-build (scripts/scenario-scripts.sh), de même ;
 #    scénario kernel-tests-on-silex (scripts/scenario-essais-noyau.sh), de même ;
 #    scénario kernel-on-silex (scripts/scenario-noyau-entier.sh), de même :
-#    le noyau entier construit et lié sous Silex, puis démarré.
+#    le noyau entier construit et lié sous Silex, puis démarré ; et avec
+#    KVM sur 4 cœurs (`--smp 4`) : construit et démarré sur 4 cœurs.
 #
 # Usage : scripts/porte-chaine.sh
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
@@ -108,5 +109,6 @@ scripts/scenario-essais-noyau.sh --sans-kvm
 step "noyau entier construit sous Silex et démarré (kernel-on-silex)"
 scripts/scenario-noyau-entier.sh
 scripts/scenario-noyau-entier.sh --sans-kvm
+scripts/scenario-noyau-entier.sh --smp 4
 
 printf '\nporte de la chaîne verte\n'

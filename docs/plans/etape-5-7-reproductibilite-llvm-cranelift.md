@@ -33,8 +33,8 @@ initiale, disque de données) construite sur l'hôte (Cranelift, `wild`,
 `check-codegen`, dû depuis 5.1 ; `repro` : le noyau construit sous Silex
 identique à l'octet à celui de l'hôte par la même chaîne, dans
 `kernel-on-silex` ; `repro-smp` : identique sous Silex à 4 cœurs
-(`sbuild -j 2`) et sur l'hôte en `-j 6` — mais ce noyau ne démarre pas
-encore sur 4 cœurs (piles des autres cœurs de Basalte, R9) ;
+(`sbuild -j 2`) et sur l'hôte en `-j 6`, et ce noyau démarre sur
+4 cœurs depuis 0.19.1 (piles des cœurs de Basalte 0.27.0) ;
 `llvm-vs-clif` (`scripts/llvm-contre-clif.sh`) et décision mécanique de
 7.4 : les versions livrées restent construites par LLVM. Restent : le
 chargeur PE, l'arborescence et l'image de données entières, `-smp 8`.

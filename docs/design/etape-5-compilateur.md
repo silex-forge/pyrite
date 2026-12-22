@@ -989,9 +989,14 @@ attendent les tâches 2 à 4 de 5.6 (`xtask` sous Silex).
   faute dans la sonde de pile de `refill_groups` (cadre de 4 104 octets),
   sur le chemin du minuteur (`thread_tick`) ; les piles des autres cœurs
   de Basalte ont quatre pages (16 Kio). Le noyau de LLVM démarre sur 4
-  cœurs. Les démarrages du scénario se font sur un cœur ; demandé à
-  Basalte (piles des autres cœurs avec marge et garde, comme celle du
-  cœur 0), et R9.
+  cœurs. En 0.19.0, les démarrages du scénario se faisaient sur un cœur ;
+  demandé à Basalte (piles des autres cœurs avec marge et garde, comme
+  celle du cœur 0, A27). **Depuis 0.19.1** (Basalte 0.27.0, `6a7ecff`,
+  qui porte les piles de 0.25.0 : 256 Kio par cœur), `kernel-on-silex
+  --smp 4` démarre le noyau qu'il a construit sur 4 cœurs, et la porte
+  de la chaîne le lance avec KVM : « smp: 4 cpus online », environ
+  36 Kio employés sur chaque autre cœur (noyau de Cranelift construit
+  sur l'hôte, trois démarrages).
 - **`llvm-vs-clif`** (`scripts/llvm-contre-clif.sh`, 7.4) : noyau de
   Basalte 0.17.2.
 
@@ -1032,7 +1037,7 @@ attendent les tâches 2 à 4 de 5.6 (`xtask` sous Silex).
 | R6 | Construction trop lente pour développer le bureau sur Silex | mesures consignées ; la compilation croisée depuis l'hôte reste possible à tout moment, mêmes sources |
 | R7 | cg_clif émet du SSE dans le noyau | `check-codegen` (0.19.0, 11.12) : aucune écriture de l'état étendu ni accès sous `rsp` dans le noyau de Cranelift ; lancé par la porte et par `kernel-on-silex` |
 | R8 | Le correctif de `rustc` (statique) grossit au point que chaque montée de version coûte des jours | une seule montée de version, au début de 4.1, puis gel jusqu'à la fin de 5.7 (Q11) ; série mesurée à chaque jalon |
-| R9 | Les cadres de pile de Cranelift sont deux à quatre fois ceux de LLVM (noyau : total 421 096 octets contre 104 368, `objects::init` 8 808 contre 1 960) | pile de démarrage avec marge et garde (Basalte 0.17.2) ; piles des autres cœurs (16 Kio) encore trop petites : démarrage à 4 cœurs en échec (11.12) ; réduction des cadres dans cg_clif (partage des emplacements, copies évitées), mesurée par `cadres` |
+| R9 | Les cadres de pile de Cranelift sont deux à quatre fois ceux de LLVM (noyau : total 421 096 octets contre 104 368, `objects::init` 8 808 contre 1 960) | pile de démarrage avec marge et garde (Basalte 0.17.2) ; piles des autres cœurs avec marge et garde (Basalte 0.25.0, épinglé par 0.27.0 en 0.19.1) : démarrage à 4 cœurs (11.12) ; réduction des cadres dans cg_clif (partage des emplacements, copies évitées), mesurée par `cadres` |
 
 ## 14. Points à vérifier
 

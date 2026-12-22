@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.19.0 — le noyau reproductible, et contrôlé.** Un programme Rust
+**État : 0.19.1 — le noyau de Cranelift sur quatre cœurs.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -132,7 +132,9 @@ au même noyau construit sur l'hôte par la même chaîne, sur 1 ou 4 cœurs
 (`repro`, `repro-smp`), et `check-codegen` prouve qu'il n'écrit pas
 l'état étendu d'un fil (SSE, x87…) ni sous `rsp` ; comparé au noyau de
 LLVM (`llvm-vs-clif`), il est deux fois plus gros et ses cadres de pile
-quatre fois : les versions livrées restent construites par LLVM.
+quatre fois : les versions livrées restent construites par LLVM. Depuis
+0.19.1 (Basalte 0.27.0, piles des cœurs avec marge et garde), il démarre
+aussi sur 4 cœurs.
 
 ## Construire et essayer
 
@@ -177,7 +179,7 @@ de Pyrite demande en plus `cmake`, `ninja`, un compilateur C++ et
 | `scripts/scenario-rustc.sh [--sans-kvm]` | scénario `rustc-silex` : le `rustc` pour Silex sous QEMU (`-vV`, `--print cfg`, analyse d'un fichier lu au service d'Ardoise), puis `exemples/compilation` qui écrit `/bonjour.rs`, le fait compiler et lier par `/toolchain/bin/rustc` et `/toolchain/bin/wild`, et lance `/bonjour` ; puis une macro procédurale maison et la crate qui la dérive, les macros qui paniquent, bouclent, lisent des fichiers ou bavardent, et une crate avec `asm!` et `global_asm!` assemblés par `/toolchain/bin/silex-as` |
 | `scripts/scenario-noyau.sh [--sans-kvm]` | scénario `kernel-crate-on-silex` : `exemples/noyau` lance `/toolchain/bin/sbuild` sous Silex, qui construit `basalte-frame-alloc` et `basalte-cap` (douze bibliothèques pour `x86_64-unknown-none`) ; chaque `.rlib` comparée à l'octet à celle du `rustc` de l'hôte avec Cranelift (`target/chaine/rustc-hote`), puis une seconde passe qui ne refait rien |
 | `scripts/scenario-essais-noyau.sh [--sans-kvm]` | scénario `kernel-tests-on-silex` : `exemples/essais-noyau` lance `sbuild plan --native` puis `sbuild test --release -p basalte-frame-alloc -p basalte-cap` sous Silex sur Basalte entier (sources seules), dans `/work` ; essais passés |
-| `scripts/scenario-noyau-entier.sh [--sans-kvm] [--smp <n>]` | scénario `kernel-on-silex` : `exemples/noyau-entier` lance `/toolchain/bin/sbuild build --release -p basalte-kernel` sous Silex (Cranelift, `silex-as`, `wild` avec `linker.ld`), recopie le noyau au journal ; l'hôte le reconstitue, vérifie entrée et segments, `check-codegen`, le compare au noyau construit sur l'hôte par la même chaîne (`repro-diff`, identique attendu) et le démarre (`PYRITE_NOYAU`, un cœur) ; `--smp <n>` construit sur n cœurs, deux unités à la fois (`repro-smp`) |
+| `scripts/scenario-noyau-entier.sh [--sans-kvm] [--smp <n>]` | scénario `kernel-on-silex` : `exemples/noyau-entier` lance `/toolchain/bin/sbuild build --release -p basalte-kernel` sous Silex (Cranelift, `silex-as`, `wild` avec `linker.ld`), recopie le noyau au journal ; l'hôte le reconstitue, vérifie entrée et segments, `check-codegen`, le compare au noyau construit sur l'hôte par la même chaîne (`repro-diff`, identique attendu) et le démarre (`PYRITE_NOYAU`) ; `--smp <n>` construit sur n cœurs, deux unités à la fois (`repro-smp`), puis démarre le noyau sur n cœurs (la porte de la chaîne lance `--smp 4` avec KVM) |
 | `scripts/scenario-scripts.sh [--sans-kvm]` | scénario `sbuild-build` : `exemples/scripts` lance `/toolchain/bin/sbuild` sous Silex sur l'espace d'essai des scripts de construction : refus `quota.memory` sans rien lancer, `-j 4` ramené par la mémoire, sept unités dont deux `build.rs` lancés dans leur bac à sable (vu de l'intérieur), `.rlib` identiques à celles de l'hôte, seconde passe sans rien |
 | `scripts/llvm-contre-clif.sh <noyau>` | `llvm-vs-clif` : le noyau de LLVM contre celui de Cranelift (tailles, cadres de pile, démarrage jusqu'à `init` avec KVM, `check-codegen`) et la décision mécanique de la conception (7.4) |
 | `scripts/toolchain-image.sh` | volume Ardoise de la chaîne sous Silex (`target/chaine/toolchain.img`) : `toolchain/bin/rustc`, `toolchain/bin/wild` et `toolchain/bin/silex-as` (construits ici) et la `std` de la cible, servi en lecture seule par `pyrite-toolchaind` (`services/`) ; `PYRITE_TOOLCHAIN=1 scripts/silex-run.sh …` le monte sous `/toolchain` |
@@ -253,9 +255,11 @@ fils et `thread_local!` natif du jalon 4.3 (0.4.0). Basalte 0.12.0 a
 apporté le bloc de lancement, le chargeur `spawn`, le relais de faute
 (A19) et le compte des cœurs (A18) du jalon 4.4 (0.5.0). Basalte 0.15.0,
 épinglé depuis 0.7.1, lit l'horloge sans appel au noyau (A24) et
-accorde au lanceur d'essais un journal de 8 Kio/s (A23). Basalte 0.17.2, épinglé depuis
-0.18.0, construit `Kernel` en place et donne à sa pile de démarrage une
-marge et une page de garde : le noyau construit par Cranelift démarre.
+accorde au lanceur d'essais un journal de 8 Kio/s (A23). Basalte 0.17.2,
+épinglé en 0.18.0, construit `Kernel` en place et donne à sa pile de
+démarrage une marge et une page de garde : le noyau construit par
+Cranelift démarre. Basalte 0.27.0, épinglé depuis 0.19.1, en fait autant
+pour la pile de chaque autre cœur (A27) : ce noyau démarre sur 4 cœurs.
 
 | Jalon | Version | Contenu |
 |---|---|---|
@@ -271,7 +275,7 @@ marge et une page de garde : le noyau construit par Cranelift démarre.
 | [5.5](docs/plans/etape-5-5-xtask-espace-utilisateur.md) | 0.11.0 | `xtask` sur Silex ; tout l'espace utilisateur |
 | [5.6](docs/plans/etape-5-6-silex-construit-silex.md) | 0.18.0, suite | le noyau et le chargeur : Silex construit Silex (noyau construit, lié par `wild` et démarré en 0.18.0) |
 | [5.7](docs/plans/etape-5-7-reproductibilite-llvm-cranelift.md) | 0.19.0, suite | image de preuve identique au bit près ; LLVM contre Cranelift (noyau reproductible, `check-codegen` et `llvm-vs-clif` en 0.19.0 ; chargeur et arborescence après 5.6) |
-| R9 | 0.20.0 | cadres de pile de Cranelift ramenés vers ceux de LLVM (partage des emplacements, copies évitées), mesurés par `cadres` : quatre fois plus gros aujourd'hui dans le noyau, qui ne démarre pas encore sur 4 cœurs (conception 11.12, R9) |
+| R9 | 0.20.0 | cadres de pile de Cranelift ramenés vers ceux de LLVM (partage des emplacements, copies évitées), mesurés par `cadres` : quatre fois plus gros aujourd'hui dans le noyau, qui démarre sur 4 cœurs depuis 0.19.1 grâce aux piles des cœurs de Basalte 0.27.0 (conception 11.12, R9) |
 
 Règles communes des plans :
 [étape 4](docs/plans/etape-4-0-regles-communes.md),
