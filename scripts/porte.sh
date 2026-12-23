@@ -6,7 +6,9 @@
 #    verifier` de Grès (scripts/dependances.sh : chaque frère épinglé par
 #    son SHA, jamais par une étiquette), et délais : le seul délai allongé
 #    (memchr sur 4 cœurs sans KVM, posé par ci.yml) ne l'est nulle part
-#    ailleurs (scripts/delais.sh) ;
+#    ailleurs (scripts/delais.sh), et reprise de la porte de la chaîne
+#    (scripts/essai-reprise.sh : étape verte sautée pour le même arbre et
+#    la même chaîne seulement) ;
 # 2. clippy de l'hôte, avertissements refusés ;
 # 3. essais de l'hôte, puis sous Miri (nightly épinglée, seule étape qui
 #    l'emploie) ;
@@ -63,6 +65,9 @@ scripts/dependances.sh
 
 step "délais (seul memchr sur 4 cœurs sans KVM allongé, par ci.yml)"
 scripts/delais.sh
+
+step "reprise de la porte de la chaîne (scripts/reprise.sh)"
+scripts/essai-reprise.sh
 
 # `silex-rt-std` prend `basalte-sys` dans la copie épinglée de Basalte et
 # `ardoise-proto` dans celle d'Ardoise.

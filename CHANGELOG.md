@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.1 — 2026-12-23 · « Une porte qui reprend »
+
+- **Reprise de la porte de la chaîne** (`scripts/reprise.sh`, à sourcer) : chaque étape verte de `scripts/porte-chaine.sh` laisse un marqueur sous `target/porte-chaine/reprise`, lié au commit, au contenu de l'arbre (fichiers suivis modifiés et fichiers non suivis) et à l'empreinte de la chaîne ; relancée après une coupure (redémarrage, ssh perdu), la porte saute les étapes dont le marqueur porte exactement cette clé. Une étape en échec ne laisse pas de marqueur, un marqueur d'une autre clé est effacé avant de rejouer l'étape. La construction de la chaîne (incrémentale), les exemples et les contrôles de l'exécutable `rustc` sont toujours rejoués ; `--tout` oublie les marqueurs.
+- **Essai** `scripts/essai-reprise.sh`, dans la porte ordinaire, sur un dépôt jetable : étape verte sautée au second passage, étape en échec relancée, fichier non suivi ajouté ou modifié, autre empreinte de chaîne, nouveau commit : rejouée ; `reprise_tout` ; refus sans clé. Il a trouvé un défaut, corrigé : sous un `if` ou un `||`, `set -e` ne joue pas, et une étape en échec laissait son marqueur.
+- **Limite** : le câblage dans `porte-chaine.sh` n'a pas encore tourné sur une vraie porte de la chaîne (il passe `bash -n` et shellcheck ; l'essai éprouve `reprise.sh`) ; la prochaine porte de la chaîne sera la première.
+- Scripts seuls : ni compilateur, ni std, ni épinglage (pas de porte de la chaîne) ; version 0.20.1 dans tous les manifestes et verrous ; README et CHANGELOG à jour.
+
 ## 0.20.0 — 2026-12-23 · « Des cadres de pile partagés »
 
 - **R9, correctif compilateur 0007** (`0007-cadres-partages.patch`, `storage.rs` dans cg_clif) : les variables locales hors SSA dont le stockage n'est jamais vivant au même moment (`StorageLive` .. `StorageDead` du MIR, flot « peut-être vivant », arêtes de déroulement comprises) partagent un emplacement de pile, comme LLVM colore les siens. Coloriage glouton déterministe (taille puis numéro de variable) : la disposition ne dépend que du MIR. Arguments, place de retour, variables sans marqueur, de taille nulle ou alignées au-delà de 16 octets gardent leur emplacement.

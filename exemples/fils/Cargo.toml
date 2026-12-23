@@ -1,7 +1,7 @@
 [package]
 name = "std-fils"
 description = "Programme std pour Silex qui crée des fils, les synchronise (Mutex, Condvar, RwLock, Once, park, canaux), emploie thread_local! et lit des fichiers depuis plusieurs fils, construit pour x86_64-unknown-silex"
-version = "0.20.0"
+version = "0.20.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

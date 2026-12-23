@@ -1,7 +1,7 @@
 [package]
 name = "std-noyau"
 description = "Programme std pour Silex qui fait construire par sbuild des bibliothèques du noyau Basalte pour x86_64-unknown-none et compare les .rlib à celles de l'hôte, construit pour x86_64-unknown-silex"
-version = "0.20.0"
+version = "0.20.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

@@ -1,7 +1,7 @@
 [package]
 name = "std-essais"
 description = "Essais de la std pour cargo test, lancés sous Silex et sur l'hôte, listes comparées"
-version = "0.20.0"
+version = "0.20.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

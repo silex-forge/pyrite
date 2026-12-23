@@ -27,13 +27,30 @@
 #    le noyau entier construit et lié sous Silex, puis démarré ; et avec
 #    KVM sur 4 cœurs (`--smp 4`) : construit et démarré sur 4 cœurs.
 #
-# Usage : scripts/porte-chaine.sh
+# Reprise (scripts/reprise.sh) : chaque étape verte laisse un marqueur
+# sous target/porte-chaine/reprise, lié au commit, au contenu de l'arbre et
+# à l'empreinte de la chaîne ; relancée après une coupure, la porte saute
+# les étapes dont le marqueur porte exactement cette clé (la construction
+# de la chaîne, incrémentale, est toujours relancée). `--tout` oublie les
+# marqueurs et rejoue tout.
+#
+# Usage : scripts/porte-chaine.sh [--tout]
 # Commande lourde : sur une machine partagée, à lancer sous un plafond de
 # mémoire.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 step() { printf '\n== %s\n' "$*"; }
+# shellcheck source=scripts/reprise.sh
+source scripts/reprise.sh
+case "${1:-}" in
+"") ;;
+--tout) reprise_tout ;;
+*)
+    echo "usage : scripts/porte-chaine.sh [--tout]" >&2
+    exit 2
+    ;;
+esac
 
 # Un programme d'utilisateur ne demande rien d'instable à la chaîne.
 unset RUSTC_BOOTSTRAP
@@ -43,36 +60,42 @@ step "chaîne"
 started="$(date +%s)"
 scripts/chaine.sh --rustc
 echo "chaîne : $(($(date +%s) - started)) s"
+reprise_cle "$(cat target/chaine/src/.pyrite-empreinte)"
 
 step "cible intégrée"
-scripts/cible.sh
+etape cible scripts/cible.sh
 
 step "exemples construits par la chaîne"
-for example in exemples/*/ toolchain/silex-as toolchain/sbuild; do
-    scripts/std.sh "$example"
-done
-scripts/conformes.sh
+examples() {
+    for example in exemples/*/ toolchain/silex-as toolchain/sbuild; do
+        scripts/std.sh "$example"
+    done
+    scripts/conformes.sh
+}
+# Toujours rejouée : les scénarios qui suivent prennent ces exécutables.
+examples
 
 for scenario in std-hello std-panique std-fs std-fils std-pile std-unwind std-process std-process-relais; do
     step "scénario $scenario (chaîne)"
-    scripts/scenario.sh "$scenario"
-    scripts/scenario.sh "$scenario" --sans-kvm
+    etape "$scenario-kvm" scripts/scenario.sh "$scenario"
+    etape "$scenario-tcg" scripts/scenario.sh "$scenario" --sans-kvm
 done
 step "scénario std-fils sur 4 cœurs (chaîne)"
-scripts/scenario.sh std-fils --smp 4
+etape std-fils-smp4 scripts/scenario.sh std-fils --smp 4
 
 step "essais Rust sous Silex (chaîne)"
 started="$(date +%s)"
-scripts/essais-tous.sh --jobs 4 kvm
+etape essais-tous scripts/essais-tous.sh --jobs 4 kvm
 echo "essais Rust sous Silex : $(($(date +%s) - started)) s"
 
 step "essais de std par x.py (chaîne)"
 started="$(date +%s)"
-scripts/chaine.sh --essais
+etape essais-std scripts/chaine.sh --essais
 echo "essais de std par x.py : $(($(date +%s) - started)) s"
 
 step "rustc sous Silex"
 rustc_silex=target/chaine/rustc-silex/bin/rustc
+# Les contrôles de l'exécutable sont rapides : toujours rejoués.
 LC_ALL=C readelf -h "$rustc_silex" | grep -q 'Type:.*DYN' || {
     echo "rustc pour Silex : pas un exécutable indépendant de sa position" >&2
     exit 1
@@ -97,24 +120,24 @@ if strings -a "$rustc_silex" | grep -qF "$PWD"; then
     exit 1
 fi
 ls -l "$rustc_silex"
-scripts/scenario-rustc.sh
-scripts/scenario-rustc.sh --sans-kvm
+etape rustc-silex-kvm scripts/scenario-rustc.sh
+etape rustc-silex-tcg scripts/scenario-rustc.sh --sans-kvm
 
 step "noyau construit sous Silex (kernel-crate-on-silex)"
-scripts/scenario-noyau.sh
-scripts/scenario-noyau.sh --sans-kvm
+etape noyau-kvm scripts/scenario-noyau.sh
+etape noyau-tcg scripts/scenario-noyau.sh --sans-kvm
 
 step "scripts de construction sous Silex (sbuild-build)"
-scripts/scenario-scripts.sh
-scripts/scenario-scripts.sh --sans-kvm
+etape scripts-kvm scripts/scenario-scripts.sh
+etape scripts-tcg scripts/scenario-scripts.sh --sans-kvm
 
 step "essais du noyau sous Silex (kernel-tests-on-silex)"
-scripts/scenario-essais-noyau.sh
-scripts/scenario-essais-noyau.sh --sans-kvm
+etape essais-noyau-kvm scripts/scenario-essais-noyau.sh
+etape essais-noyau-tcg scripts/scenario-essais-noyau.sh --sans-kvm
 
 step "noyau entier construit sous Silex et démarré (kernel-on-silex)"
-scripts/scenario-noyau-entier.sh
-scripts/scenario-noyau-entier.sh --sans-kvm
-scripts/scenario-noyau-entier.sh --smp 4
+etape noyau-entier-kvm scripts/scenario-noyau-entier.sh
+etape noyau-entier-tcg scripts/scenario-noyau-entier.sh --sans-kvm
+etape noyau-entier-smp4 scripts/scenario-noyau-entier.sh --smp 4
 
 printf '\nporte de la chaîne verte\n'

@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.20.0 — des cadres de pile partagés.** Un programme Rust
+**État : 0.20.1 — des cadres de pile partagés, une porte de la chaîne qui reprend.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -208,7 +208,7 @@ de Pyrite demande en plus `cmake`, `ninja`, un compilateur C++ et
 | `scripts/llvm-contre-clif.sh <noyau>` | `llvm-vs-clif` : le noyau de LLVM contre celui de Cranelift (tailles, cadres de pile, démarrage jusqu'à `init` avec KVM, `check-codegen`) et la décision mécanique de la conception (7.4) |
 | `scripts/toolchain-image.sh` | volume Ardoise de la chaîne sous Silex (`target/chaine/toolchain.img`) : `toolchain/bin/rustc`, `toolchain/bin/wild` et `toolchain/bin/silex-as` (construits ici) et la `std` de la cible, servi en lecture seule par `pyrite-toolchaind` (`services/`) ; `PYRITE_TOOLCHAIN=1 scripts/silex-run.sh …` le monte sous `/toolchain` |
 | `PYRITE_CHAINE=1 scripts/std.sh …` | la même chose que `scripts/std.sh`, par la chaîne de Pyrite (`cargo +pyrite`, cible intégrée, sans `RUSTC_BOOTSTRAP`) ; vaut aussi pour `scenario.sh`, `essais.sh`, `essais-tous.sh`, `cible.sh` |
-| `scripts/porte-chaine.sh` | porte de la chaîne (locale) : chaîne à jour, cible intégrée, exemples, scénarios avec et sans KVM, essais Rust et essais de `std` par `x.py`, avec la chaîne ; `rustc` pour Silex (statique, sans LLVM, scénario `rustc-silex` avec et sans KVM) |
+| `scripts/porte-chaine.sh` | porte de la chaîne (locale) : chaîne à jour, cible intégrée, exemples, scénarios avec et sans KVM, essais Rust et essais de `std` par `x.py`, avec la chaîne ; `rustc` pour Silex (statique, sans LLVM, scénario `rustc-silex` avec et sans KVM) ; reprise après une coupure (étapes vertes sautées pour le même arbre et la même chaîne, `--tout` rejoue tout) |
 
 Organisation : `toolchain/` (spécification de la cible, série de
 correctifs de `library/`, correctifs du compilateur dans

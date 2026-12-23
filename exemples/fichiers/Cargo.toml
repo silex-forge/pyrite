@@ -1,7 +1,7 @@
 [package]
 name = "std-fs"
 description = "Programme std pour Silex qui lit des fichiers du service d'Ardoise, liste un dossier et mesure un sleep, construit pour x86_64-unknown-silex"
-version = "0.20.0"
+version = "0.20.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
