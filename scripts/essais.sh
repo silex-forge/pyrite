@@ -35,6 +35,15 @@ while (($#)); do
 done
 mode="$kvm, $PYRITE_SMP cœur(s)"
 name="$(basename "$crate")"
+# Délai de memchr sur 4 cœurs sans KVM, posé par la CI seule
+# (`PYRITE_DELAI_MEMCHR_SMP4` dans .github/workflows/ci.yml) : 7 min 30
+# observées, au-delà des 600 s par défaut, tas de Basalte à un seul verrou
+# (exigence amont A28). Sans la variable, rien ne change ; scripts/delais.sh
+# vérifie qu'elle n'est posée ni lue ailleurs.
+if [[ -n "${PYRITE_DELAI_MEMCHR_SMP4:-}" && $name == memchr-* && $PYRITE_SMP == 4 ]] &&
+    [[ $PYRITE_SANS_KVM == 1 || ! -w /dev/kvm ]]; then
+    export PYRITE_DELAI="$PYRITE_DELAI_MEMCHR_SMP4"
+fi
 # Essais lancés : la 4ᵉ colonne de essais/crates.txt pour une crate
 # ordinaire ; pour les essais de la bibliothèque de Rust
 # (scripts/bibliotheque.sh), ses cibles d'essai sans les bancs de mesure,

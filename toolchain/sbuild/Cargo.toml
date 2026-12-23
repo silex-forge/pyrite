@@ -1,7 +1,7 @@
 [package]
 name = "sbuild"
 description = "Le pilote de construction de Silex : lit l'espace de travail Cargo et son plan résolu, lance rustc comme cargo, reconstruit selon le contenu"
-version = "0.19.2"
+version = "0.20.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 serde_json = "1"
 # SHA-256 des empreintes : Onyx, seule couche cryptographique de Silex.
-onyx-crypto = { git = "https://github.com/silex-forge/onyx", tag = "v0.13.0", default-features = false, features = ["hash"] }
+onyx-crypto = { git = "https://github.com/silex-forge/onyx", rev = "aaf71fd109be5e28343550d89aea143a65512af6", default-features = false, features = ["hash"] }
 toml = "0.9"
 
 # Hors de l'espace de travail de Pyrite : construit pour la cible par

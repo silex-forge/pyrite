@@ -172,91 +172,130 @@ pub fn check_with(elf: &[u8], allowed: &[String]) -> Result<Report, String> {
             .filter(|a| (base..end).contains(a))
             .collect();
         starts.dedup();
-        let mut decoder = Decoder::with_ip(64, data, base, DecoderOptions::NONE);
-        let mut instruction = Instruction::default();
-        // Adresse que le dernier `lea r, [rip + d]` a calculée : la table
-        // de sauts de Cranelift suit le `jmp r` qui s'en sert.
-        let mut rip_lea = None;
-        // Borne de l'index que Cranelift pose avant la table :
-        // `mov r, N ; cmp … ; cmovb r, …` (N + 1 entrées).
-        let mut mov_imm: Option<(Register, u64)> = None;
-        let mut clamp = None;
-        while decoder.can_decode() {
-            let ip = decoder.ip();
-            decoder.decode_out(&mut instruction);
-            // Reprise au début d'une fonction que l'instruction décodée
-            // chevauche (données ou remplissage entre deux fonctions).
-            let next = starts.partition_point(|&s| s <= ip);
-            if let Some(&start) = starts.get(next)
-                && start < instruction.next_ip()
-            {
-                decoder
-                    .set_position((start - base) as usize)
-                    .map_err(|e| format!("reprise à {start:#x} : {e}"))?;
-                decoder.set_ip(start);
-                continue;
-            }
-            if instruction.is_invalid() {
-                continue;
-            }
-            if instruction.mnemonic() == Mnemonic::Mov
-                && instruction.op0_kind() == OpKind::Register
-                && matches!(
-                    instruction.op1_kind(),
-                    OpKind::Immediate32 | OpKind::Immediate32to64
-                )
-            {
-                mov_imm = Some((
-                    instruction.op0_register().full_register(),
-                    instruction.immediate(1),
-                ));
-            } else if instruction.mnemonic() == Mnemonic::Cmovb
-                && let Some((register, n)) = mov_imm
-                && instruction.op0_register().full_register() == register
-            {
-                clamp = Some(n);
-            }
-            if instruction.mnemonic() == Mnemonic::Lea && instruction.is_ip_rel_memory_operand() {
-                rip_lea = Some(instruction.ip_rel_memory_address());
-            } else if instruction.mnemonic() == Mnemonic::Jmp
-                && instruction.op0_kind() == OpKind::Register
-                && rip_lea == Some(instruction.next_ip())
-            {
-                let table = instruction.next_ip();
-                let after = match clamp.take() {
-                    Some(n) => table + (n + 1) * 4,
-                    None => jump_table_end(data, base, table),
+        // Deux passes : la première relève les octets que le code lit par
+        // `[rip + d]` dans sa propre fonction (les constantes que Cranelift
+        // place après le code : données, pas instructions) ; la seconde
+        // juge les instructions en sautant ces octets.
+        let mut constants: Vec<(u64, u64)> = Vec::new();
+        for pass in 0..2 {
+            let judging = pass == 1;
+            let mut decoder = Decoder::with_ip(64, data, base, DecoderOptions::NONE);
+            let mut instruction = Instruction::default();
+            // Adresse que le dernier `lea r, [rip + d]` a calculée : la table
+            // de sauts de Cranelift suit le `jmp r` qui s'en sert.
+            let mut rip_lea = None;
+            // Borne de l'index que Cranelift pose avant la table :
+            // `mov r, N ; cmp … ; cmovb r, …` (N + 1 entrées).
+            let mut mov_imm: Option<(Register, u64)> = None;
+            let mut clamp = None;
+            while decoder.can_decode() {
+                let ip = decoder.ip();
+                decoder.decode_out(&mut instruction);
+                // Reprise au début d'une fonction que l'instruction décodée
+                // chevauche (données ou remplissage entre deux fonctions).
+                let next = starts.partition_point(|&s| s <= ip);
+                if let Some(&start) = starts.get(next)
+                    && start < instruction.next_ip()
+                {
+                    decoder
+                        .set_position((start - base) as usize)
+                        .map_err(|e| format!("reprise à {start:#x} : {e}"))?;
+                    decoder.set_ip(start);
+                    continue;
                 }
-                .min(end);
-                decoder
-                    .set_position((after - base) as usize)
-                    .map_err(|e| format!("après la table de {table:#x} : {e}"))?;
-                decoder.set_ip(after);
-                rip_lea = None;
-            }
-            report.instructions += 1;
-            let (kind, reads) = judge(&instruction, &mut info);
-            if reads {
-                report.simd_reads += 1;
-            }
-            if let Some(kind) = kind {
-                let (symbol, offset) = functions.at(ip);
-                let mut text = String::new();
-                formatter.format(&instruction, &mut text);
-                let permitted = allowed
-                    .iter()
-                    .any(|a| symbol.strip_suffix(" (asm!)").unwrap_or(&symbol) == a);
-                let finding = Finding {
-                    address: ip,
-                    symbol,
-                    offset,
-                    instruction: text,
-                    kind,
-                };
-                if permitted {
-                    report.allowed.push(finding);
-                } else {
-                    report.findings.push(finding);
+                if judging
+                    && let Some(&(_, after)) = constants
+                        .iter()
+                        .find(|&&(from, to)| from < instruction.next_ip() && ip < to)
+                {
+                    decoder
+                        .set_position((after.min(end) - base) as usize)
+                        .map_err(|e| format!("après la constante de {after:#x} : {e}"))?;
+                    decoder.set_ip(after.min(end));
+                    continue;
+                }
+                if instruction.is_invalid() {
+                    continue;
+                }
+                if !judging {
+                    let size = instruction.memory_size().size() as u64;
+                    if instruction.is_ip_rel_memory_operand()
+                        && instruction.mnemonic() != Mnemonic::Lea
+                        && size > 0
+                    {
+                        let at = instruction.ip_rel_memory_address();
+                        let same = |a: u64| starts.partition_point(|&s| s <= a);
+                        if (base..end).contains(&at)
+                            && same(at) == same(ip)
+                            && at >= instruction.next_ip()
+                        {
+                            constants.push((at, at + size));
+                        }
+                    }
+                }
+                if instruction.mnemonic() == Mnemonic::Mov
+                    && instruction.op0_kind() == OpKind::Register
+                    && matches!(
+                        instruction.op1_kind(),
+                        OpKind::Immediate32 | OpKind::Immediate32to64
+                    )
+                {
+                    mov_imm = Some((
+                        instruction.op0_register().full_register(),
+                        instruction.immediate(1),
+                    ));
+                } else if instruction.mnemonic() == Mnemonic::Cmovb
+                    && let Some((register, n)) = mov_imm
+                    && instruction.op0_register().full_register() == register
+                {
+                    clamp = Some(n);
+                }
+                if instruction.mnemonic() == Mnemonic::Lea && instruction.is_ip_rel_memory_operand()
+                {
+                    rip_lea = Some(instruction.ip_rel_memory_address());
+                } else if instruction.mnemonic() == Mnemonic::Jmp
+                    && instruction.op0_kind() == OpKind::Register
+                    && rip_lea == Some(instruction.next_ip())
+                {
+                    let table = instruction.next_ip();
+                    let after = match clamp.take() {
+                        Some(n) => table + (n + 1) * 4,
+                        None => jump_table_end(data, base, table),
+                    }
+                    .min(end);
+                    decoder
+                        .set_position((after - base) as usize)
+                        .map_err(|e| format!("après la table de {table:#x} : {e}"))?;
+                    decoder.set_ip(after);
+                    rip_lea = None;
+                }
+                if !judging {
+                    continue;
+                }
+                report.instructions += 1;
+                let (kind, reads) = judge(&instruction, &mut info);
+                if reads {
+                    report.simd_reads += 1;
+                }
+                if let Some(kind) = kind {
+                    let (symbol, offset) = functions.at(ip);
+                    let mut text = String::new();
+                    formatter.format(&instruction, &mut text);
+                    let permitted = allowed
+                        .iter()
+                        .any(|a| symbol.strip_suffix(" (asm!)").unwrap_or(&symbol) == a);
+                    let finding = Finding {
+                        address: ip,
+                        symbol,
+                        offset,
+                        instruction: text,
+                        kind,
+                    };
+                    if permitted {
+                        report.allowed.push(finding);
+                    } else {
+                        report.findings.push(finding);
+                    }
                 }
             }
         }

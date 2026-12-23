@@ -1,7 +1,7 @@
 [package]
 name = "std-essais-noyau"
 description = "Programme std pour Silex qui fait construire et lancer par sbuild test, sans plan de l hôte, les essais de logique de basalte-frame-alloc et basalte-cap, construit pour x86_64-unknown-silex"
-version = "0.19.2"
+version = "0.20.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false

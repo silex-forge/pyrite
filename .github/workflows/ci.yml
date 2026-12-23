@@ -32,6 +32,12 @@ env:
   # Nightly figé de Miri, celui de scripts/porte.sh.
   PYRITE_MIRI_NIGHTLY: nightly-2026-12-06
   BASALTE_GALET_SOURCE: https://github.com/silex-forge/galet.git
+  # Délai de memchr sur 4 cœurs sans KVM, pour ce seul passage
+  # (scripts/essais.sh) : la suite y a mis 7 min 30 quand elle passait, au-delà
+  # des 600 s par défaut, parce que le tas de Basalte n'a qu'un verrou
+  # (exigence amont A28). À remettre à 600 quand Basalte aura ses caches par
+  # fil. Nulle part ailleurs (scripts/delais.sh).
+  PYRITE_DELAI_MEMCHR_SMP4: 1500
 
 jobs:
   porte:

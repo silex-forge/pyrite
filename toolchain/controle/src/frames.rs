@@ -21,6 +21,21 @@ pub struct Frame {
 /// d'instructions (les sondes d'un cadre de 64 Kio en déroulent 32).
 const PROLOGUE: usize = 64;
 
+/// Le second opérande est une valeur immédiate (`sub r, N`), ni registre
+/// ni mémoire.
+fn immediate(instruction: &Instruction) -> bool {
+    matches!(
+        instruction.op1_kind(),
+        OpKind::Immediate8
+            | OpKind::Immediate16
+            | OpKind::Immediate32
+            | OpKind::Immediate8to16
+            | OpKind::Immediate8to32
+            | OpKind::Immediate8to64
+            | OpKind::Immediate32to64
+    )
+}
+
 /// Les cadres des fonctions de l'ELF qui en réservent un, du plus grand au
 /// plus petit (puis par nom).
 pub fn frames(elf: &[u8]) -> Result<Vec<Frame>, String> {
@@ -44,17 +59,43 @@ pub fn frames(elf: &[u8]) -> Result<Vec<Frame>, String> {
         // Descente nette de `rsp` ; un cadre n'est compté que si le
         // prologue a un `sub rsp` (les `push` seuls n'en font pas un).
         let (mut depth, mut reserved) = (0i64, false);
+        // Boucle de sondes de Cranelift au-delà de quelques pages :
+        // `mov r11, rsp ; sub r11, N`, puis `sub rsp, 0x1000 ; mov [rsp], 0 ;
+        // cmp ; jne` jusqu'à N, rendus par `add rsp, N`. `limit` est ce N ;
+        // `seen` la descente avant chaque instruction, pour reprendre celle
+        // du début de la boucle à son saut arrière.
+        let mut limit: Option<i64> = None;
+        let mut seen: Vec<(u64, i64)> = Vec::new();
         for _ in 0..PROLOGUE {
             if !decoder.can_decode() {
                 break;
             }
             decoder.decode_out(&mut instruction);
+            seen.push((instruction.ip(), depth));
+            if instruction.flow_control() == FlowControl::ConditionalBranch {
+                let target = instruction.near_branch_target();
+                let start = seen.iter().find(|&&(ip, _)| ip == target);
+                match (limit, start) {
+                    (Some(limit), Some(&(_, before))) => {
+                        depth = before + limit;
+                        continue;
+                    }
+                    _ => break,
+                }
+            }
             if instruction.flow_control() != FlowControl::Next {
                 break;
             }
+            if instruction.mnemonic() == Mnemonic::Sub
+                && instruction.op0_kind() == OpKind::Register
+                && instruction.op0_register() != Register::RSP
+                && immediate(&instruction)
+            {
+                limit = Some(instruction.immediate(1) as i64);
+            }
             let on_rsp = instruction.op0_kind() == OpKind::Register
                 && instruction.op0_register() == Register::RSP
-                && instruction.op1_kind() != OpKind::Register;
+                && immediate(&instruction);
             match instruction.mnemonic() {
                 Mnemonic::Push => depth += 8,
                 Mnemonic::Sub if on_rsp => {

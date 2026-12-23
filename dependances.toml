@@ -1,0 +1,52 @@
+# Dépendances git de Pyrite : voir le README de Grès (section « Dépendances »).
+format = 1
+licence_depot = "MIT OR Apache-2.0"
+
+[[dependance]]
+nom = "gres"
+url = "https://github.com/silex-forge/gres"
+sha = "a01418032cce52f65f500a68e2e8333540590ce4"
+version = "0.4.1"
+licence = "MIT OR Apache-2.0"
+nature = "frere"
+chemins = ["crates/pyrite-banc/Cargo.toml"]
+
+[[dependance]]
+nom = "onyx"
+url = "https://github.com/silex-forge/onyx"
+sha = "aaf71fd109be5e28343550d89aea143a65512af6"
+version = "0.13.0"
+licence = "MIT OR Apache-2.0"
+nature = "frere"
+chemins = ["toolchain/sbuild/Cargo.toml"]
+
+[[dependance]]
+nom = "basalte"
+url = "https://github.com/silex-forge/basalte"
+sha = "a204be8e99048e035dcb8451a77a6cc944ad94c2"
+version = "0.29.0"
+licence = "MIT OR Apache-2.0"
+nature = "frere"
+chemins = ["basalte.rev"]
+
+[[dependance]]
+nom = "ardoise"
+url = "https://github.com/silex-forge/ardoise"
+sha = "159406444110e37f00109ae46b7d62cbb376e1b3"
+version = "0.16.1"
+licence = "MIT OR Apache-2.0"
+nature = "frere"
+chemins = ["ardoise.rev"]
+
+# Rust 1.96.0 reconstruit sur l'hôte : la bibliothèque standard et le
+# compilateur reçoivent les correctifs de toolchain/patches et de
+# toolchain/compilateur (archive officielle, commit de la version).
+[[dependance]]
+nom = "rust"
+url = "https://github.com/rust-lang/rust"
+sha = "ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96"
+version = "1.96.0"
+licence = "MIT OR Apache-2.0"
+nature = "porte"
+chemins = ["toolchain/compilateur", "toolchain/patches"]
+correctifs = "toolchain/patches"

@@ -1,0 +1,213 @@
+--- a/compiler/rustc_codegen_cranelift/src/abi/mod.rs
++++ b/compiler/rustc_codegen_cranelift/src/abi/mod.rs
+@@ -351,13 +351,23 @@
+         }
+     }
+ 
++    // Pyrite (R9) : les variables hors SSA dont le stockage n'est jamais
++    // vivant au même moment partagent un emplacement de pile (`storage.rs`).
++    let shared = crate::storage::shared_slots(fx, &ssa_analyzed);
+     for local in fx.mir.vars_and_temps_iter() {
+         let ty = fx.monomorphize(fx.mir.local_decls[local].ty);
+         let layout = fx.layout_of(ty);
+ 
+         let is_ssa = ssa_analyzed[local].is_ssa(fx, ty);
+ 
+-        let place = make_local_place(fx, local, layout, is_ssa);
++        let place = match shared.get(&local) {
++            Some(&slot) => {
++                let place = CPlace::for_ptr(slot, layout);
++                self::comments::add_local_place_comments(fx, place, local);
++                place
++            }
++            None => make_local_place(fx, local, layout, is_ssa),
++        };
+         assert_eq!(fx.local_map.push(place), local);
+     }
+ 
+--- a/compiler/rustc_codegen_cranelift/src/lib.rs
++++ b/compiler/rustc_codegen_cranelift/src/lib.rs
+@@ -78,6 +78,7 @@
+ mod optimize;
+ mod pointer;
+ mod pretty_clif;
++mod storage;
+ mod toolchain;
+ mod unsize;
+ mod unwind_module;
+--- a/compiler/rustc_codegen_cranelift/src/storage.rs
++++ b/compiler/rustc_codegen_cranelift/src/storage.rs
+@@ -0,0 +1,173 @@
++//! Pyrite (R9) : emplacements de pile partagés entre les variables locales
++//! dont le stockage n'est jamais vivant au même moment.
++//!
++//! Sans cela, chaque variable locale hors SSA a son propre emplacement pour
++//! toute la fonction, et le cadre est la somme de tous (`objects::init` du
++//! noyau Basalte : 200 emplacements, 8 553 octets, contre un cadre de
++//! 1 960 octets avec LLVM, qui colore ses emplacements selon leur durée de
++//! vie). Le MIR dit quand le stockage d'une variable est vivant
++//! (`StorageLive` .. `StorageDead`) ; s'en servir hors de cet intervalle
++//! est un comportement indéfini : deux variables jamais vivantes au même
++//! point peuvent occuper la même mémoire.
++//!
++//! L'analyse est un flot de données en avant, « stockage peut-être
++//! vivant », sur le MIR (arêtes de déroulement comprises). Les variables
++//! sans aucun marqueur de stockage sont vivantes tout du long et gardent
++//! leur emplacement, comme les arguments, la place de retour, les
++//! variables de taille nulle et les sur-alignées (qu'`create_stack_slot`
++//! réaligne à l'exécution).
++
++use rustc_index::IndexVec;
++use rustc_index::bit_set::DenseBitSet;
++
++use crate::analyze::SsaKind;
++use crate::prelude::*;
++
++/// Un emplacement partagé : la plus grande taille et le plus grand
++/// alignement de ses membres.
++struct Bucket {
++    size: u64,
++    align: u64,
++    members: Vec<Local>,
++}
++
++fn apply(state: &mut DenseBitSet<Local>, kind: &StatementKind<'_>) {
++    match *kind {
++        StatementKind::StorageLive(local) => {
++            state.insert(local);
++        }
++        StatementKind::StorageDead(local) => {
++            state.remove(local);
++        }
++        _ => {}
++    }
++}
++
++/// L'emplacement de chaque variable locale hors SSA qui en partage un,
++/// pour `codegen_fn_prelude` ; les autres variables sont absentes.
++pub(crate) fn shared_slots<'tcx>(
++    fx: &mut FunctionCx<'_, '_, 'tcx>,
++    ssa: &IndexVec<Local, SsaKind>,
++) -> FxHashMap<Local, Pointer> {
++    let mir = fx.mir;
++    let count = mir.local_decls.len();
++
++    let mut marked = DenseBitSet::new_empty(count);
++    for data in mir.basic_blocks.iter() {
++        for statement in &data.statements {
++            if let StatementKind::StorageLive(local) | StatementKind::StorageDead(local) =
++                statement.kind
++            {
++                marked.insert(local);
++            }
++        }
++    }
++
++    let abi_align = 16;
++    let mut candidates = Vec::new();
++    for local in mir.vars_and_temps_iter() {
++        if !marked.contains(local) {
++            continue;
++        }
++        let ty = fx.monomorphize(mir.local_decls[local].ty);
++        if ssa[local].is_ssa(fx, ty) {
++            continue;
++        }
++        let layout = fx.layout_of(ty);
++        if layout.is_unsized() {
++            continue;
++        }
++        let (size, align) = (layout.size.bytes(), layout.align.abi.bytes());
++        if size == 0 || align > abi_align || size >= u64::from(u32::MAX - 16) {
++            continue;
++        }
++        candidates.push((local, size, align));
++    }
++    if candidates.len() < 2 {
++        return FxHashMap::default();
++    }
++
++    // Stockage peut-être vivant à l'entrée de chaque bloc.
++    let mut entry: IndexVec<BasicBlock, DenseBitSet<Local>> =
++        mir.basic_blocks.indices().map(|_| DenseBitSet::new_empty(count)).collect();
++    let mut changed = true;
++    while changed {
++        changed = false;
++        for (block, data) in mir.basic_blocks.iter_enumerated() {
++            let mut state = entry[block].clone();
++            for statement in &data.statements {
++                apply(&mut state, &statement.kind);
++            }
++            for successor in data.terminator().successors() {
++                changed |= entry[successor].union(&state);
++            }
++        }
++    }
++
++    // Conflits : deux candidats se gênent s'ils sont peut-être vivants
++    // ensemble en un point. Un ensemble vivant ne grandit qu'à l'entrée
++    // d'un bloc (réunion des prédécesseurs) ou par un `StorageLive` :
++    // c'est là seulement qu'il faut noter, et symétriquement.
++    let mut is_candidate = DenseBitSet::new_empty(count);
++    for &(local, _, _) in &candidates {
++        is_candidate.insert(local);
++    }
++    let mut conflicts: FxHashMap<Local, DenseBitSet<Local>> =
++        candidates.iter().map(|&(local, _, _)| (local, DenseBitSet::new_empty(count))).collect();
++    for (block, data) in mir.basic_blocks.iter_enumerated() {
++        let mut state = entry[block].clone();
++        for local in state.iter() {
++            if let Some(set) = conflicts.get_mut(&local) {
++                set.union(&state);
++            }
++        }
++        for statement in &data.statements {
++            if let StatementKind::StorageLive(born) = statement.kind {
++                if is_candidate.contains(born) {
++                    let set = conflicts.get_mut(&born).unwrap();
++                    set.union(&state);
++                    set.insert(born);
++                }
++                for local in state.iter() {
++                    if let Some(set) = conflicts.get_mut(&local) {
++                        set.insert(born);
++                    }
++                }
++            }
++            apply(&mut state, &statement.kind);
++        }
++    }
++
++    // Coloriage glouton, les plus grands d'abord ; à taille égale, par
++    // numéro de variable : la disposition ne dépend que du MIR
++    // (constructions reproductibles).
++    candidates.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
++    let mut buckets: Vec<Bucket> = Vec::new();
++    for &(local, size, align) in &candidates {
++        let clash = &conflicts[&local];
++        match buckets.iter_mut().find(|b| !b.members.iter().any(|m| clash.contains(*m))) {
++            Some(bucket) => {
++                bucket.size = bucket.size.max(size);
++                bucket.align = bucket.align.max(align);
++                bucket.members.push(local);
++            }
++            None => buckets.push(Bucket { size, align, members: vec![local] }),
++        }
++    }
++
++    let mut slots = FxHashMap::default();
++    for bucket in buckets {
++        if bucket.members.len() < 2 {
++            continue;
++        }
++        let size = bucket.size.next_multiple_of(bucket.align);
++        let slot = fx.create_stack_slot(
++            u32::try_from(size).unwrap(),
++            u32::try_from(bucket.align).unwrap(),
++        );
++        for local in bucket.members {
++            slots.insert(local, slot);
++        }
++    }
++    slots
++}

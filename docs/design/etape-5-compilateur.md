@@ -1017,6 +1017,85 @@ attendent les tâches 2 à 4 de 5.6 (`xtask` sous Silex).
   descente nette de `rsp` au prologue, sondes de pile comprises, `push`
   comptés) sont la mesure de départ de R9.
 
+### 11.13 Cadres de pile partagés dans Cranelift : R9 (0.20.0)
+
+Cranelift (cg_clif) donnait à chaque variable locale hors SSA son propre
+emplacement de pile pour toute la fonction : le cadre était la somme de
+tous (`objects::init` : 200 emplacements). LLVM, lui, colore ses
+emplacements selon leur durée de vie (marqueurs `lifetime.start/end`).
+
+- **Correctif 0007** (`toolchain/compilateur/0007-cadres-partages.patch`,
+  `storage.rs` dans cg_clif) : le MIR dit quand le stockage d'une variable
+  est vivant (`StorageLive` .. `StorageDead`), et s'en servir hors de cet
+  intervalle est un comportement indéfini. Un flot de données en avant,
+  « stockage peut-être vivant » (arêtes de déroulement comprises), donne
+  pour chaque bloc ce qui peut être vivant à son entrée ; deux candidats
+  sont en conflit s'ils sont peut-être vivants ensemble en un point
+  (noté aux entrées de bloc et à chaque `StorageLive`, symétriquement).
+  Coloriage glouton, les plus grands d'abord puis par numéro de
+  variable : la disposition ne dépend que du MIR (constructions
+  reproductibles). Restent à leur emplacement propre : arguments, place
+  de retour, variables sans marqueur (vivantes tout du long, comme pour
+  `always_storage_live_locals` de rustc), de taille nulle, non dimensionnées
+  ou alignées au-delà de 16 octets. `codegen_fn_prelude` prend
+  l'emplacement partagé (`CPlace::for_ptr`).
+- **Mesures** (noyau de Basalte 0.29.0 construit sur l'hôte par la même
+  chaîne, `cadres` corrigé) :
+
+| Mesure | avant | après | Écart |
+|---|---|---|---|
+| cadres de pile, total (octets) | 493 160 | 374 728 | −24 % |
+| plus grand cadre (octets) | 20 904 (`refill_groups`) | 16 680 (`attach_grid`) | −20 % |
+| `refill_groups` (octets) | 20 904 | 10 520 | −50 % |
+| `objects::init` (octets) | 10 904 | 6 296 | −42 % |
+| texte (octets) | 909 312 | 888 832 | −2 % |
+| pile employée sur un cœur secondaire (octets) | 36 384 | 19 472 | −46 % |
+
+- **Preuves** : le noyau démarre avec KVM sur 1 et 4 cœurs ; deux
+  constructions sont identiques (`repro-diff`) ; `check-codegen` : 0
+  refus ; les essais de `silex-as`, `toolchain/controle` et `wild`
+  compilés par ce `rustc` (Cranelift) passent en debug et en release ;
+  la porte de la chaîne construit Basalte et ses essais sous Silex avec
+  ce Cranelift (`kernel-tests-on-silex`, `kernel-on-silex`).
+- **`cadres` corrigé** : la boucle de sondes de Cranelift au-delà de
+  quelques pages (`mov r11, rsp ; sub r11, N ; … ; jne`) arrêtait la
+  mesure au saut : `refill_groups` lisait 4 104 octets pour 20 904. Le
+  saut arrière reprend la descente du début de la boucle plus N (essai).
+  Les mesures de 11.12, prises avant, sous-estiment donc les grands
+  cadres de Cranelift.
+- **`check-codegen` corrigé** : Cranelift place ses constantes après le
+  code de la fonction (après un `ud2` ici) ; décodées comme du code,
+  huit octets de `trap::self_test` donnaient un `faddp` refusé. Les
+  octets que le code lit par `[rip + d]` dans sa propre fonction, après
+  l'instruction qui les lit, sont désormais des données, sautées (deux
+  passes ; essais : constante lue sautée, mêmes octets non lus encore
+  refusés). Témoin : un exécutable de l'hôte construit par LLVM garde ses
+  6 236 refus.
+- **`llvm-vs-clif` après R9** (`scripts/llvm-contre-clif.sh` sur le noyau
+  construit sous Silex par la porte de la chaîne, Basalte 0.29.0, `cadres`
+  corrigé des deux côtés) :
+
+| Mesure | LLVM | Cranelift | Écart |
+|---|---|---|---|
+| texte (octets) | 385 024 | 888 832 | +131 % |
+| données constantes (octets) | 50 624 | 106 448 | +110 % |
+| données (octets) | 149 640 | 146 664 | −2 % |
+| cadres de pile, total (octets) | 116 424 | 374 728 | +222 % |
+| plus grand cadre (octets) | 8 176 | 16 680 | +104 % |
+| cadre de `objects::init` (octets) | 2 104 | 6 296 | +199 % |
+| démarrage jusqu'à `init`, KVM (ms, médiane de 5) | 63 | 64 | +2 % |
+| instructions refusées (`check-codegen`) | 0 | 0 | |
+
+  Les cadres passent de quatre fois (+303 % en 11.12, sous-estimé) à trois
+  fois ceux de LLVM ; la décision de 7.4 ne change pas.
+- **`cadres`, opérande en mémoire** : un `sub r, [mém]` dans un prologue
+  faisait paniquer la lecture de la borne de sondes (noyau de LLVM) ;
+  seule une valeur immédiate compte désormais (essai).
+- **Reste de R9** : les copies (cg_clif copie des valeurs entre
+  emplacements là où LLVM les fusionne), et les plus grands cadres
+  (`attach_grid`, 16 680 octets) ; les versions livrées restent
+  construites par LLVM (7.4).
+
 ## 12. Laissé aux plans
 
 - Liste exacte des correctifs de `rustc`, `wild`, `jobserver`, `stacker`.
@@ -1037,7 +1116,7 @@ attendent les tâches 2 à 4 de 5.6 (`xtask` sous Silex).
 | R6 | Construction trop lente pour développer le bureau sur Silex | mesures consignées ; la compilation croisée depuis l'hôte reste possible à tout moment, mêmes sources |
 | R7 | cg_clif émet du SSE dans le noyau | `check-codegen` (0.19.0, 11.12) : aucune écriture de l'état étendu ni accès sous `rsp` dans le noyau de Cranelift ; lancé par la porte et par `kernel-on-silex` |
 | R8 | Le correctif de `rustc` (statique) grossit au point que chaque montée de version coûte des jours | une seule montée de version, au début de 4.1, puis gel jusqu'à la fin de 5.7 (Q11) ; série mesurée à chaque jalon |
-| R9 | Les cadres de pile de Cranelift sont deux à quatre fois ceux de LLVM (noyau : total 421 096 octets contre 104 368, `objects::init` 8 808 contre 1 960) | pile de démarrage avec marge et garde (Basalte 0.17.2) ; piles des autres cœurs avec marge et garde (Basalte 0.25.0, épinglé par 0.27.0 en 0.19.1) : démarrage à 4 cœurs (11.12) ; réduction des cadres dans cg_clif (partage des emplacements, copies évitées), mesurée par `cadres` |
+| R9 | Les cadres de pile de Cranelift sont deux à quatre fois ceux de LLVM (noyau : total 421 096 octets contre 104 368, `objects::init` 8 808 contre 1 960) | pile de démarrage avec marge et garde (Basalte 0.17.2) ; piles des autres cœurs avec marge et garde (Basalte 0.25.0, épinglé par 0.27.0 en 0.19.1) : démarrage à 4 cœurs (11.12) ; partage des emplacements dans cg_clif (0.20.0, 11.13 : cadres −24 %, `objects::init` −42 %) ; restent les copies évitées |
 
 ## 14. Points à vérifier
 

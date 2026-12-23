@@ -30,7 +30,7 @@ chargeur de Basalte (`basalte-elf`, MIT OR Apache-2.0, les auteurs de
 Silex), comparée à celui-ci par ses essais.
 
 `pyrite-banc`, outil de l'hôte, dépend de `gres-banc` (dépôt Grès,
-MIT OR Apache-2.0, les auteurs de Silex), pris à son tag publié.
+MIT OR Apache-2.0, les auteurs de Silex), pris au SHA de `dependances.toml`.
 
 L'éditeur de liens de Silex (`toolchain/wild`) est fait de la crate
 `libwild` (0.10.0, MIT OR Apache-2.0, les auteurs de wild,
@@ -61,7 +61,7 @@ Apache-2.0), pris sur crates.io à la version de
 Le pilote de construction (`toolchain/sbuild`) est écrit ici ; il lit
 le JSON par `serde_json` et le TOML par `toml` (MIT OR Apache-2.0), et
 calcule ses empreintes par `onyx-crypto` (dépôt Onyx, MIT OR
-Apache-2.0, les auteurs de Silex, pris à son tag publié) ; ces crates et
+Apache-2.0, les auteurs de Silex, pris au SHA de `dependances.toml`) ; ces crates et
 leurs dépendances (licences MIT ou Apache-2.0) sont prises à la version
 de `toolchain/sbuild/Cargo.lock`, non copiées dans ce dépôt.
 

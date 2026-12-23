@@ -11,7 +11,7 @@ publish.workspace = true
 [dependencies]
 # Le banc QEMU commun de Silex (OVMF, machine q35 avec ou sans KVM,
 # journal série borné, port de sortie 0xf4), à sa version publiée.
-gres-banc = { git = "https://github.com/silex-forge/gres", tag = "v0.4.1" }
+gres-banc = { git = "https://github.com/silex-forge/gres", rev = "a01418032cce52f65f500a68e2e8333540590ce4" }
 
 [lints]
 workspace = true

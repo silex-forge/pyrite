@@ -9,7 +9,7 @@ Rust. Son but : que **Silex compile Silex**.
 La pyrite est le minerai de fer qui fait jaillir l'étincelle quand on la
 frappe contre le silex. Et Rust, c'est la rouille du fer.
 
-**État : 0.19.2 — Basalte 0.29.0, W^X vérifié.** Un programme Rust
+**État : 0.20.0 — des cadres de pile partagés.** Un programme Rust
 ordinaire (`println!`, `Vec`, `String`, `std::fs::read_to_string`,
 `read_dir`, `Instant`, `sleep`, `thread::spawn`, `thread_local!`,
 `Mutex`, `Condvar`, `RwLock`, `Once`, canaux, `catch_unwind`,
@@ -134,7 +134,30 @@ l'état étendu d'un fil (SSE, x87…) ni sous `rsp` ; comparé au noyau de
 LLVM (`llvm-vs-clif`), il est deux fois plus gros et ses cadres de pile
 quatre fois : les versions livrées restent construites par LLVM. Depuis
 0.19.1 (Basalte 0.27.0, piles des cœurs avec marge et garde), il démarre
-aussi sur 4 cœurs.
+aussi sur 4 cœurs. Depuis 0.20.0, Cranelift partage les emplacements de
+pile des variables dont le stockage n'est jamais vivant au même moment
+(R9) : les cadres du noyau baissent d'un quart.
+
+**Limite connue (0.20.0)** : sur 4 cœurs, un programme dont les fils
+allouent beaucoup est plus lent que sur un seul. Le tas de processus de
+Basalte n'a qu'un verrou, et ses attendants passent par des appels système
+qui prennent le verrou global du noyau. `scripts/passage-echelle.sh` le
+mesure sous KVM (`exemples/tas-concurrent`, 4 fils, même travail sur 1 et
+4 cœurs), lancé et affiché par la porte sans la bloquer :
+
+| tas | 1 cœur | 4 cœurs | rapport |
+|---|---|---|---|
+| Basalte 0.29.0 (`thread_yield` en boucle, épinglée) | 240 ms | 471 ms | 1,96 |
+| Basalte 0.33.1 (futex, non adoptée) | 346 ms | 1 855 ms | 5,36 |
+| attente active seule (essai) | 497 ms | 2 846 ms | 5,73 |
+| glibc sur l'hôte (arènes par fil) | 260 ms | 160 ms | 0,62 |
+
+Le contrôle exige un rapport d'au plus 1 ; il reste affiché et non
+bloquant tant que Basalte 0.34.0 (caches par fil) n'est pas adoptée :
+Pyrite 0.20.0 garde Basalte 0.29.0. Dans la CI seule, memchr sur 4 cœurs
+sans KVM a 1 500 s au lieu de 600 (`PYRITE_DELAI_MEMCHR_SMP4` dans
+`ci.yml`, vérifié par `scripts/delais.sh`), à remettre à 600 avec les
+caches par fil.
 
 ## Construire et essayer
 
@@ -143,8 +166,9 @@ Prérequis : la chaîne Rust épinglée (`rust-toolchain.toml`, avec
 `miri`), `qemu-system-x86_64`, OVMF, `readelf`, et les dépôts frères
 `basalte`, `galet`, `ardoise` et `quartz` à côté de celui-ci (sinon
 leurs dépôts publics) ;
-`pyrite-banc` prend `gres-banc` au tag publié de Grès (accès réseau à la
-première construction). L'intégration continue
+`pyrite-banc` prend `gres-banc` au SHA de Grès déclaré dans
+`dependances.toml` (accès réseau à la première construction), que la porte
+relit par `gres-dependances verifier` de Grès (`scripts/dependances.sh`). L'intégration continue
 (`.github/workflows/ci.yml`) joue la porte complète sans KVM
 (`scripts/porte.sh`), et elle seule. Elle ne construit pas la chaîne de
 Pyrite et ne lance donc aucun scénario de la porte de la chaîne
@@ -279,7 +303,7 @@ tel segment.
 | [5.5](docs/plans/etape-5-5-xtask-espace-utilisateur.md) | 0.11.0 | `xtask` sur Silex ; tout l'espace utilisateur |
 | [5.6](docs/plans/etape-5-6-silex-construit-silex.md) | 0.18.0, suite | le noyau et le chargeur : Silex construit Silex (noyau construit, lié par `wild` et démarré en 0.18.0) |
 | [5.7](docs/plans/etape-5-7-reproductibilite-llvm-cranelift.md) | 0.19.0, suite | image de preuve identique au bit près ; LLVM contre Cranelift (noyau reproductible, `check-codegen` et `llvm-vs-clif` en 0.19.0 ; chargeur et arborescence après 5.6) |
-| R9 | 0.20.0 | cadres de pile de Cranelift ramenés vers ceux de LLVM (partage des emplacements, copies évitées), mesurés par `cadres` : quatre fois plus gros aujourd'hui dans le noyau, qui démarre sur 4 cœurs depuis 0.19.1 grâce aux piles des cœurs de Basalte 0.27.0 (conception 11.12, R9) |
+| R9 | 0.20.0, suite | emplacements de pile partagés selon le stockage vivant du MIR (correctif 0007, 0.20.0 : cadres du noyau −24 %, `objects::init` −42 %, pile employée sur un cœur secondaire −46 %) ; restent les copies évitées (conception 11.13) |
 
 Règles communes des plans :
 [étape 4](docs/plans/etape-4-0-regles-communes.md),

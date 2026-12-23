@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "silex-as"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "iced-x86",
  "object",

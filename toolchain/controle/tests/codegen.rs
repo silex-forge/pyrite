@@ -194,3 +194,23 @@ fn fonction_permise_dite_a_part() {
     assert_eq!(found, ["autre"]);
     assert_eq!(allowed, ["gabarit"]);
 }
+
+/// Constante de 8 octets dont les octets 4 et 5 se décodent en `faddp`.
+const POOL: [u8; 8] = [0x03, 0x00, 0x00, 0x00, 0xde, 0xc0, 0x13, 0x51];
+
+#[test]
+fn constante_lue_par_rip_sautee() {
+    // Cranelift place ses constantes après la fin du code de la
+    // fonction : cmp rax, [rip + 2] ; ud2 ; puis la constante lue.
+    let mut code = vec![0x48, 0x3b, 0x05, 0x02, 0x00, 0x00, 0x00, 0x0f, 0x0b];
+    code.extend_from_slice(&POOL);
+    assert_eq!(kinds(&[("pool", &code)]), []);
+}
+
+#[test]
+fn octets_non_lus_restent_decodes() {
+    // Les mêmes octets, que rien ne lit : décodés comme du code, refusés.
+    let mut code = vec![0x48, 0x3b, 0x04, 0x24, 0x90, 0x90, 0x90, 0x0f, 0x0b];
+    code.extend_from_slice(&POOL);
+    assert_eq!(kinds(&[("pool", &code)]), [("pool".to_string(), Kind::X87)]);
+}

@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Porte de qualité de Pyrite, à passer en entier avant chaque version.
 #
-# 1. format (espace de travail de l'hôte et programmes d'exemple) ;
+# 1. format (espace de travail de l'hôte et programmes d'exemple), puis
+#    dépendances git : `dependances.toml` relu par `gres-dependances
+#    verifier` de Grès (scripts/dependances.sh : chaque frère épinglé par
+#    son SHA, jamais par une étiquette), et délais : le seul délai allongé
+#    (memchr sur 4 cœurs sans KVM, posé par ci.yml) ne l'est nulle part
+#    ailleurs (scripts/delais.sh) ;
 # 2. clippy de l'hôte, avertissements refusés ;
 # 3. essais de l'hôte, puis sous Miri (nightly épinglée, seule étape qui
 #    l'emploie) ;
@@ -18,7 +23,10 @@
 # 7. scénarios QEMU `std-hello`, `std-panique`, `std-fs`, `std-fils` (1 et
 #    4 cœurs), `std-pile`, `std-unwind`, `std-process` et
 #    `std-process-relais` (qui lancent `std-enfant`), avec KVM (s'il est là) et sans KVM, jugés par
-#    `pyrite-banc` sur le banc commun `gres-banc` ;
+#    `pyrite-banc` sur le banc commun `gres-banc` ; puis passage à
+#    l'échelle (scripts/passage-echelle.sh, `tas-concurrent` sous KVM sur
+#    1 et 4 cœurs), lancé et affiché mais non bloquant tant que le tas de
+#    Basalte n'a qu'un verrou ;
 # 8. essais Rust sous Silex (jalon 4.5) : `cargo test` de `exemples/
 #    essais-std`, de `coretests`, `alloctests` et des essais d'intégration
 #    de `std` (scripts/bibliotheque.sh), et des crates ordinaires de
@@ -49,6 +57,12 @@ cargo fmt --all --check
 for example in exemples/*/; do
     cargo fmt --manifest-path "$example/Cargo.toml" --check
 done
+
+step "dépendances git (dependances.toml, gres-dependances verifier)"
+scripts/dependances.sh
+
+step "délais (seul memchr sur 4 cœurs sans KVM allongé, par ci.yml)"
+scripts/delais.sh
 
 # `silex-rt-std` prend `basalte-sys` dans la copie épinglée de Basalte et
 # `ardoise-proto` dans celle d'Ardoise.
@@ -136,6 +150,12 @@ done
 step "scénario std-fils sur 4 cœurs"
 scripts/scenario.sh std-fils --smp 4
 scripts/scenario.sh std-fils --smp 4 --sans-kvm
+
+step "passage à l'échelle (non bloquant : tas de Basalte à un seul verrou)"
+# Rouge tant que Basalte n'a pas de caches par fil dans le tas de processus
+# (limite écrite au README) : le verdict est affiché, la porte continue.
+scripts/passage-echelle.sh ||
+    echo "passage à l'échelle : seuil non tenu (non bloquant, voir la limite au README)"
 
 step "essais Rust sous Silex"
 started="$(date +%s)"

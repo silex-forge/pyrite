@@ -97,7 +97,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 [[package]]
 name = "onyx-crypto"
 version = "0.13.0"
-source = "git+https://github.com/silex-forge/onyx?tag=v0.13.0#aaf71fd109be5e28343550d89aea143a65512af6"
+source = "git+https://github.com/silex-forge/onyx?rev=aaf71fd109be5e28343550d89aea143a65512af6#aaf71fd109be5e28343550d89aea143a65512af6"
 dependencies = [
  "sha2",
  "subtle",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "sbuild"
-version = "0.19.2"
+version = "0.20.0"
 dependencies = [
  "onyx-crypto",
  "serde_json",
